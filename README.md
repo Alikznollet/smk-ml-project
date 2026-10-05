@@ -19,6 +19,8 @@ uv sync
 
 **3. Obtain and Import the ROM**  
 You will need to obtain a valid Super Mario Kart SNES ROM from a legal source. stable-retro does not come with the game files.
+After obtaining the rom, you will need to put it in the ***data/SuperMarioKart-Snes*** directory and name it ***rom.sfc***
+> ***Note:*** please obtain a USA version of the rom as europe and japan have different internal mappings and/or display frequencies and should therefore not work in this project.
 
 **4. Run the Project**  
 Make sure to always run your scripts through the uv virtual environment so it can locate the installed packages:
