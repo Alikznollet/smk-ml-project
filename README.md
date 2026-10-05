@@ -5,7 +5,7 @@
 In order to run the project, you will need to set a few things up first. 
 
 **1. System Dependencies**  
-The first thing you will need to do is download and build [stable-retro](https://www.stableretro.com/). Building `stable-retro` (a fork of gym-retro) requires certain C++ static libraries on Linux. If you are on Fedora, for example, you will need to install this before syncing your Python packages:
+Building `stable-retro` (a fork of gym-retro) requires certain C++ static libraries on Linux. If you are on Fedora, for example, you will need to install this before syncing your Python packages:
 ```bash
 sudo dnf install libstdc++-static
 ```
