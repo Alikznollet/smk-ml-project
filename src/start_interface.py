@@ -5,6 +5,8 @@ import questionary
 import stable_retro
 from stable_baselines3 import PPO
 
+from wrappers import MarioKartActionWrapper
+
 # --- DIRECTORY SETUP ---
 BASE_DIR = Path(__file__).resolve().parent
 MODELS_DIR = (BASE_DIR.parent / "models").resolve()
@@ -25,6 +27,10 @@ def setup_environment(render_mode):
         inttype=stable_retro.data.Integrations.CUSTOM,
         render_mode=render_mode
     )
+
+    # Wrap the environment using specific action combinations.
+    env = MarioKartActionWrapper(env)
+
     return env
 
 def main():
