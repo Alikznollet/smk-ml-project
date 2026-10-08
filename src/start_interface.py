@@ -1,66 +1,146 @@
 import os
+import sys
 from pathlib import Path
 import questionary
-import sys
+import stable_retro
+from stable_baselines3 import PPO
 
-def get_available_models(models_dir: Path):
-    # Exit with an error message if the directory doesn't exist
-    if not models_dir.exists():
-        print(f"\n[Error] Cannot find models directory at: {models_dir}")
-        sys.exit(1)
+# --- DIRECTORY SETUP ---
+BASE_DIR = Path(__file__).resolve().parent
+MODELS_DIR = (BASE_DIR.parent / "models").resolve()
+MODELS_DIR.mkdir(parents=True, exist_ok=True) # Auto-create if it doesn't exist
+
+def get_available_models():
+    valid_exts = {".zip"} # SB3 uses .zip for PPO models
+    return [f.name for f in MODELS_DIR.iterdir() if f.is_file() and f.suffix in valid_exts]
+
+def setup_environment(render_mode):
+    """Initializes the Super Mario Kart environment with the specified graphics mode."""
+    data_dir = (BASE_DIR.parent / "data").resolve()
+    stable_retro.data.Integrations.add_custom_path(str(data_dir))
     
-    valid_exts = {".zip", ".pt", ".pth", ".onnx"} # valid files.
-    return [
-        f.name for f in models_dir.iterdir()
-        if f.is_file() and f.suffix in valid_exts
-    ]
+    # We will add Observation and Action Wrappers here later!
+    env = stable_retro.make(
+        game="SuperMarioKart-Snes",
+        inttype=stable_retro.data.Integrations.CUSTOM,
+        render_mode=render_mode
+    )
+    return env
 
 def main():
-
-    # models_dir is the directory where trained model files are stored
-    # models_dir is the sibling dir
-    base_dir = Path(__file__).resolve().parent
-    models_dir = (base_dir.parent / "models").resolve()
-
-    model_files = get_available_models(models_dir)
-
-    if not model_files:
-        print(f"\n[!] No model files found in {models_dir}")
-        print("    Please add some trained model files (e.g., .zip) and run again.")
-        return
-
-    # Display the title and instructions
     print("=" * 50)
-    print("      SUPER MARIO KART - AI MODEL SELECTOR")
+    print("      SUPER MARIO KART - RL PIPELINE")
     print("=" * 50)
 
-    # Prompt the user to select models for the race
-    selected = questionary.checkbox(
-        "Select models to race (Space to toggle, Enter to confirm):",
-        choices=model_files,
-        instruction="\n(Select 1 for a Solo run, or 2 for a Head-to-Head Race)"
+    # 1. MAIN MENU: Choose the operational mode
+    action = questionary.select(
+        "What would you like to do?",
+        choices=[
+            "Train a NEW model",
+            "Resume training an EXISTING model",
+            "Evaluate/Watch a trained model",
+            "Exit"
+        ]
     ).ask()
 
-    # Handle user canceling (Ctrl+C) or selecting nothing
-    if not selected:
-        print("\nNo models selected. Exiting.")
-        return
+    if not action or action == "Exit":
+        sys.exit(0)
 
-    # Enforce Mario Kart's 2-player limit
-    if len(selected) > 2:
-        print(f"\n[!] Super Mario Kart only supports up to 2 players. You selected {len(selected)}.")
-        return
+    # 2. MODEL SELECTION & CONFIGURATION
+    model_path = None
+    timesteps = 0
 
-    # Convert chosen file names to full absolute paths
-    selected_paths = [str(models_dir / name) for name in selected]
+    if action == "Train a NEW model":
+        model_name = questionary.text("Enter a name for the new model (e.g., ppo_mario_v1):").ask()
+        if not model_name: sys.exit(0)
+        model_path = MODELS_DIR / f"{model_name}.zip"
+        
+        timesteps = int(questionary.text(
+            "How many timesteps to train?", 
+            default="100000",
+            validate=lambda text: text.isdigit() and int(text) > 0
+        ).ask())
 
-    # Display the selected models before launching the race
-    print(f"\nReady to launch with {len(selected_paths)} player(s):")
-    for i, path in enumerate(selected_paths, start=1):
-        print(f"  Player {i}: {os.path.basename(path)}")
+    elif action in ["Resume training an EXISTING model", "Evaluate/Watch a trained model"]:
+        available_models = get_available_models()
+        if not available_models:
+            print("\n[!] No models found. Please train a new model first.")
+            sys.exit(1)
+            
+        selected_model = questionary.select("Select a model:", choices=available_models).ask()
+        if not selected_model: sys.exit(0)
+        model_path = MODELS_DIR / selected_model
+        
+        if "Resume" in action:
+            timesteps = int(questionary.text(
+                "How many additional timesteps to train?", 
+                default="50000",
+                validate=lambda text: text.isdigit()
+            ).ask())
 
-    # TODO: start the race script with the selected models.
-    print("\n[TODO: Launch race script here]")
+    # 3. GRAPHICS TOGGLE
+    # Headless is required for fast training. rgb_array is used for recording/OpenCV.
+    render_choice = questionary.select(
+        "Select Graphics Mode:",
+        choices=[
+            "Headless (Fastest, required for training)",
+            "Record to MP4 (rgb_array)",
+            "Live Window (human/OpenCV)"
+        ]
+    ).ask()
+    
+    if not render_choice: sys.exit(0)
+    
+    render_mode = None
+    if "rgb_array" in render_choice: render_mode = "rgb_array"
+    if "Live Window" in render_choice: render_mode = "human" # Or "rgb_array" if using the OpenCV script
+
+    # ==========================================
+    # EXECUTION BLOCKS
+    # ==========================================
+    print(f"\n[SYSTEM] Initializing environment with render_mode='{render_mode}'...")
+    env = setup_environment(render_mode)
+
+    try:
+        # --- TRAIN NEW ---
+        if action == "Train a NEW model":
+            print(f"[TRAIN] Creating new PPO model: {model_path.name}")
+            model = PPO("CnnPolicy", env, verbose=1, tensorboard_log="./tensorboard_logs/")
+            model.learn(total_timesteps=timesteps)
+            model.save(str(model_path).replace(".zip", ""))
+            print(f"[TRAIN] Successfully saved to {model_path}")
+
+        # --- RESUME TRAINING ---
+        elif action == "Resume training an EXISTING model":
+            print(f"[TRAIN] Loading {model_path.name} to continue training...")
+            model = PPO.load(model_path, env=env)
+            model.learn(total_timesteps=timesteps, reset_num_timesteps=False)
+            model.save(str(model_path).replace(".zip", ""))
+            print(f"[TRAIN] Successfully updated and saved to {model_path}")
+
+        # --- EVALUATE / WATCH ---
+        elif action == "Evaluate/Watch a trained model":
+            print(f"[EVAL] Loading {model_path.name} for evaluation...")
+            model = PPO.load(model_path)
+            
+            obs, info = env.reset()
+            while True:
+                # The AI looks at the observation and predicts the best button to press
+                ai_action, _states = model.predict(obs, deterministic=True)
+                obs, reward, terminated, truncated, info = env.step(ai_action)
+                
+                # If doing rgb_array recording, capture frames here
+                
+                if terminated or truncated:
+                    print("Episode finished. Resetting...")
+                    obs, info = env.reset()
+                    break # Remove break to loop indefinitely
+
+    except KeyboardInterrupt:
+        print("\n[SYSTEM] Run interrupted by user. Cleaning up...")
+    finally:
+        env.close()
+        print("[SYSTEM] Environment closed.")
 
 if __name__ == "__main__":
     main()
