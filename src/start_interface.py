@@ -6,6 +6,7 @@ import questionary
 import stable_retro
 from stable_baselines3 import PPO
 import gymnasium as gym
+import time
 
 import wrappers.action_wrappers as action_wrappers
 
@@ -147,12 +148,29 @@ def main():
             model = PPO.load(model_path)
             
             obs, info = env.reset()
+            
+            # Target FPS settings
+            target_fps = 60
+            frame_time = 1.0 / target_fps
+            
             while True:
+                # Start the stopwatch for this frame
+                start_time = time.perf_counter() 
+                
                 # The AI looks at the observation and predicts the best button to press
                 ai_action, _states = model.predict(obs, deterministic=True)
                 obs, reward, terminated, truncated, info = env.step(ai_action)
                 
-                # If doing rgb_array recording, capture frames here
+                # --- FPS LIMITER LOGIC ---
+                # Only delay if we are actually watching it live
+                if render_mode == "human":
+                    # Calculate how long the prediction and environment step took
+                    elapsed = time.perf_counter() - start_time
+                    time_to_sleep = frame_time - elapsed
+                    
+                    # Sleep just enough to lock it to 30 FPS
+                    if time_to_sleep > 0:
+                        time.sleep(time_to_sleep)
                 
                 if terminated or truncated:
                     print("Episode finished. Resetting...")
