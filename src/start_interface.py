@@ -1,11 +1,21 @@
 import os
 import sys
+import inspect
 from pathlib import Path
 import questionary
 import stable_retro
 from stable_baselines3 import PPO
+import gymnasium as gym
 
-from wrappers import MarioKartActionWrapper
+import wrappers.action_wrappers as action_wrappers
+
+ACTION_WRAPPERS = {}
+for class_name, cls in inspect.getmembers(action_wrappers, inspect.isclass):
+    if issubclass(cls, gym.ActionWrapper) and cls is not gym.ActionWrapper:
+        desc = cls.__doc__.strip() if cls.__doc__ else class_name
+        label = f"{desc}"
+
+        ACTION_WRAPPERS[label] = cls
 
 # --- DIRECTORY SETUP ---
 BASE_DIR = Path(__file__).resolve().parent
@@ -16,7 +26,7 @@ def get_available_models():
     valid_exts = {".zip"} # SB3 uses .zip for PPO models
     return [f.name for f in MODELS_DIR.iterdir() if f.is_file() and f.suffix in valid_exts]
 
-def setup_environment(render_mode):
+def setup_environment(render_mode, action_wrapper: gym.ActionWrapper):
     """Initializes the Super Mario Kart environment with the specified graphics mode."""
     data_dir = (BASE_DIR.parent / "data").resolve()
     stable_retro.data.Integrations.add_custom_path(str(data_dir))
@@ -29,7 +39,7 @@ def setup_environment(render_mode):
     )
 
     # Wrap the environment using specific action combinations.
-    env = MarioKartActionWrapper(env)
+    env = action_wrapper(env)
 
     return env
 
@@ -84,6 +94,13 @@ def main():
                 validate=lambda text: text.isdigit()
             ).ask())
 
+    # Prompt for action space.
+    action_wrapper_text = questionary.select(
+        "Select an Action Wrapper:",
+        choices=list(ACTION_WRAPPERS.keys())
+    ).ask()
+    selected_action_wrapper = ACTION_WRAPPERS[action_wrapper_text]
+
     # 3. GRAPHICS TOGGLE
     # Headless is required for fast training. rgb_array is used for recording/OpenCV.
     render_choice = questionary.select(
@@ -105,7 +122,7 @@ def main():
     # EXECUTION BLOCKS
     # ==========================================
     print(f"\n[SYSTEM] Initializing environment with render_mode='{render_mode}'...")
-    env = setup_environment(render_mode)
+    env = setup_environment(render_mode, selected_action_wrapper)
 
     try:
         # --- TRAIN NEW ---

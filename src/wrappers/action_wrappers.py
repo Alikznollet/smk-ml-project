@@ -1,11 +1,16 @@
 import gymnasium as gym
 import numpy as np
 
+class DefaultActionWrapper(gym.ActionWrapper):
+    """Default Emulator Actions (Lua/JSON)"""
+    def __init__(self, env):
+        super().__init__(env)
+
+    def action(self, action_idx):
+        return action_idx
+
 class MarioKartActionWrapper(gym.ActionWrapper):
-    """
-    Translates a simple discrete action into the 12-button MultiBinary array.
-    SNES Order: [B, Y, Select, Start, Up, Down, Left, Right, A, X, L, R]
-    """
+    """Custom Combined Actions with Drifting (Python)"""
     def __init__(self, env):
         super().__init__(env)
         
