@@ -22,12 +22,40 @@ BASE_DIR = Path(__file__).resolve().parent
 MODELS_DIR = (BASE_DIR.parent / "models").resolve()
 MODELS_DIR.mkdir(parents=True, exist_ok=True) # Auto-create if it doesn't exist
 
+def get_and_select_wrapper(wrappers_script, wrapper_type) -> tuple[str, gym.Wrapper]:
+    """
+    Get the wrappers from the scrip provided and then prompt the user to choose one of them.
+    Returns the name of the wrapper and the class connected to it.
+    """
+    WRAPPERS = {}
+    for class_name, cls in inspect.getmembers(wrappers_script, inspect.isclass):
+        if issubclass(cls, wrapper_type) and cls is not wrapper_type:
+            desc = cls.__doc__.strip() if cls.__doc__ else class_name
+            label = f"{desc}"
+
+            WRAPPERS[label] = cls
+
+    wrapper_text = questionary.select(
+        f"Select an {str(wrapper_type)}:",
+        choices=list(WRAPPERS.keys())
+    ).ask()
+
+    return wrapper_text, WRAPPERS[wrapper_text]
+
 def get_available_models():
+    """
+    Returns a list of all pre-trained models.
+    """
     valid_exts = {".zip"} # SB3 uses .zip for PPO models
     return [f.name for f in MODELS_DIR.iterdir() if f.is_file() and f.suffix in valid_exts]
 
-def setup_environment(render_mode, action_wrapper: gym.ActionWrapper):
-    """Initializes the Super Mario Kart environment with the specified graphics mode."""
+def setup_environment(render_mode, wrappers: list[gym.Wrapper]):
+    """
+    Initializes the Super Mario Kart environment with the following specifications.
+
+    - The render mode used.
+    - An user defined Action Wrapper.
+    """
     data_dir = (BASE_DIR.parent / "data").resolve()
     stable_retro.data.Integrations.add_custom_path(str(data_dir))
     
@@ -39,7 +67,8 @@ def setup_environment(render_mode, action_wrapper: gym.ActionWrapper):
     )
 
     # Wrap the environment using specific action combinations.
-    env = action_wrapper(env)
+    for wrapper in wrappers:
+        env = wrapper(env)
 
     return env
 
@@ -94,12 +123,8 @@ def main():
                 validate=lambda text: text.isdigit()
             ).ask())
 
-    # Prompt for action space.
-    action_wrapper_text = questionary.select(
-        "Select an Action Wrapper:",
-        choices=list(ACTION_WRAPPERS.keys())
-    ).ask()
-    selected_action_wrapper = ACTION_WRAPPERS[action_wrapper_text]
+    # Get ALL needed wrappers
+    action_wrapper_name, action_wrapper = get_and_select_wrapper(action_wrappers, gym.ActionWrapper)
 
     # 3. GRAPHICS TOGGLE
     # Headless is required for fast training. rgb_array is used for recording/OpenCV.
@@ -122,7 +147,9 @@ def main():
     # EXECUTION BLOCKS
     # ==========================================
     print(f"\n[SYSTEM] Initializing environment with render_mode='{render_mode}'...")
-    env = setup_environment(render_mode, selected_action_wrapper)
+    env = setup_environment(render_mode, [
+        action_wrapper
+    ])
 
     try:
         # --- TRAIN NEW ---
