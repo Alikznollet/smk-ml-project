@@ -1,6 +1,7 @@
 import gymnasium as gym
 import numpy as np
 from gymnasium import spaces
+import cv2
 
 def _probe(env):
     """Reset once and return (screen, ram) so we can infer the space shapes."""
@@ -8,17 +9,23 @@ def _probe(env):
     retro_env = env.unwrapped
     return np.asarray(retro_env.get_screen()), np.asarray(retro_env.get_ram())
 
+class ResizeGrayscale84(gym.ObservationWrapper):
+    """Grayscale + Resize 84x84"""
+
+    def __init__(self, env):
+        super().__init__(env)
+        self.observation_space = spaces.Box(0, 255, shape=(84, 84, 1), dtype=np.uint8)
+
+    def observation(self, obs):
+        gray = cv2.cvtColor(obs, cv2.COLOR_RGB2GRAY)
+        small = cv2.resize(gray, (84, 84), interpolation=cv2.INTER_AREA)
+        return small[:, :, None]   # keep a channel axis so CnnPolicy still sees an image
 
 class RetroImageObservationWrapper(gym.ObservationWrapper):
     """Standard Image"""
 
-    def __init__(self, env):
-        super().__init__(env)
-        screen, _ = _probe(env)
-        self.observation_space = spaces.Box(0, 255, shape=screen.shape, dtype=np.uint8)
-
     def observation(self, obs):
-        return np.asarray(self.env.unwrapped.get_screen(), dtype=np.uint8)
+        obs
 
 
 class RetroRamObservationWrapper(gym.ObservationWrapper):
