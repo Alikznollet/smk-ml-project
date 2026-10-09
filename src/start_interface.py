@@ -1,4 +1,5 @@
 import os
+import types
 import sys
 import inspect
 from pathlib import Path
@@ -7,6 +8,8 @@ import stable_retro
 from stable_baselines3 import PPO
 import gymnasium as gym
 import time
+
+from config.config import ExperimentConfig
 
 import wrappers.action_wrappers as action_wrappers
 
@@ -23,25 +26,66 @@ BASE_DIR = Path(__file__).resolve().parent
 MODELS_DIR = (BASE_DIR.parent / "models").resolve()
 MODELS_DIR.mkdir(parents=True, exist_ok=True) # Auto-create if it doesn't exist
 
-def get_and_select_wrapper(wrappers_script, wrapper_type) -> tuple[str, gym.Wrapper]:
+def get_and_select_wrapper(wrappers_script: types.ModuleType, wrapper_type: type[gym.Wrapper]) -> tuple[str, type]:
     """
     Get the wrappers from the scrip provided and then prompt the user to choose one of them.
-    Returns the name of the wrapper and the class connected to it.
+   
+    Args:
+        wrappers_script (types.ModuleType): The imported module containing the wrappers.
+        wrapper_type (type[gym.Wrapper]): The type of wrapper we want to be grabbing from the module.
+    
+    Returns:
+        tuple[str, type]: A tuple of the class name and the class instantiator.
     """
     WRAPPERS = {}
+    menu_choices: list[questionary.Choice] = []
+
     for class_name, cls in inspect.getmembers(wrappers_script, inspect.isclass):
         if issubclass(cls, wrapper_type) and cls is not wrapper_type:
             desc = cls.__doc__.strip() if cls.__doc__ else class_name
             label = f"{desc}"
 
-            WRAPPERS[label] = cls
+            WRAPPERS[class_name] = cls
+            menu_choices.append(questionary.Choice(title=label, value=class_name))
 
-    wrapper_text = questionary.select(
-        f"Select an {str(wrapper_type)}:",
-        choices=list(WRAPPERS.keys())
+    selected_class_name = questionary.select(
+        f"Select an {wrapper_type.__name__}:",
+        choices=menu_choices
     ).ask()
 
-    return wrapper_text, WRAPPERS[wrapper_text]
+    return selected_class_name, WRAPPERS[selected_class_name]
+
+def save_model(name: str, model: PPO, config: ExperimentConfig) -> None:
+    model_dir = MODELS_DIR / name
+    model_dir.mkdir(parents=True, exist_ok=True)
+
+    # Define file paths.
+    model_path = model_dir / "model"
+    config_path = model_dir / "config.json"
+
+    # Save all.
+    model.save(str(model_path))
+    config.save(config_path)
+
+    print(f"[SYSTEM] Model and config saved to: {model_dir}")
+
+def load_config(name: str) -> ExperimentConfig:
+    """Fetch the model's DNA so we can build its specific environment."""
+    config_path = MODELS_DIR / name / "config.json"
+    if not config_path.exists():
+        print(f"\n[!] ERROR: Missing config file at {config_path}")
+        sys.exit(1)
+        
+    return ExperimentConfig.load(config_path)
+
+def load_model(name: str, env) -> PPO:
+    """Load the AI's brain into the fully prepared environment."""
+    model_path = MODELS_DIR / name / "model.zip"
+    if not model_path.exists():
+        print(f"\n[!] ERROR: Missing model weights at {model_path}")
+        sys.exit(1)
+        
+    return PPO.load(model_path, env=env)
 
 def get_available_models():
     """
