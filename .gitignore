@@ -222,3 +222,6 @@ __marimo__/
 
 # tensorboard_logs
 tensorboard_logs/*
+
+# Models (because too large)
+models/*
