@@ -6,6 +6,7 @@ from pathlib import Path
 import questionary
 import stable_retro
 from stable_baselines3 import PPO
+from stable_baselines3.common.callbacks import CheckpointCallback
 import gymnasium as gym
 import time
 from enum import Enum
@@ -72,14 +73,14 @@ def load_config(name: str) -> cfg.ExperimentConfig:
         
     return cfg.ExperimentConfig.load(config_path)
 
-def load_model(name: str, env) -> PPO:
+def load_model(name: str, env, config: cfg.ExperimentConfig) -> PPO:
     """Load the AI's brain into the fully prepared environment."""
     model_path = cfg.MODELS_DIR / name / "model.zip"
     if not model_path.exists():
         print(f"\n[!] ERROR: Missing model weights at {model_path}")
         sys.exit(1)
         
-    return PPO.load(model_path, env=env)
+    return PPO.load(model_path, env=env, **config.hyperparams)
 
 def policy_for(space) -> str:
     if isinstance(space, gym.spaces.Dict):
@@ -140,18 +141,20 @@ def main():
             model: PPO
             if new:
                 config = cfg.ExperimentConfig.build()
+                config.set_reward()
                 env = config.get_environment()
 
                 model_name = (questionary.text(
                     "What do you want to call the model?",
                 ).ask()).strip()
-                model = PPO(policy_for(env.observation_space), env, verbose=1)
+                model = PPO(policy_for(env.observation_space), env, verbose=1, **config.hyperparams)
             else:
                 # Otherwise we grab the model name.
                 model_name = choose_model()
                 config = load_config(model_name)
+                config.set_reward()
                 env = config.get_environment()
-                model = load_model(model_name, env)
+                model = load_model(model_name, env, config)
 
             # Now get how much steps to continue training for.
             timesteps = int(questionary.text(
@@ -167,23 +170,33 @@ def main():
             model_name = choose_model()
             config = load_config(model_name)
             env = config.get_environment("human")
-            model = load_model(model_name, env)
+            model = load_model(model_name, env, config)
 
             evaluate_model(model_name, model, env)
 
 def train_model(model_name: str, model: PPO, config: cfg.ExperimentConfig, env, timesteps: int) -> None:
+    checkpoint_dir = cfg.MODELS_DIR / model_name / "checkpoints"
+    callback = CheckpointCallback(
+        save_freq=50_000,
+        save_path=str(checkpoint_dir),
+        name_prefix="model",
+    )
+
     try:
-        model.learn(total_timesteps=timesteps, reset_num_timesteps=False)
-        config.total_timesteps_trained += timesteps
+        model.learn(total_timesteps=timesteps, reset_num_timesteps=False, callback=callback)
+        config.add_steps(model.num_timesteps)
         dir = save_model(model_name, model, config)
         print(f"[TRAIN] Successfully saved to {dir}")
 
     except KeyboardInterrupt:
         print("\n[SYSTEM] Run interrupted by user. Cleaning up...")
+
+        # Do the Bookkeeping.
+        config.add_steps(model.num_timesteps)
+        save_model(model_name, model, config)
     finally:
         env.close()
         print("[SYSTEM] Environment closed.")
-    
 
 def evaluate_model(model_name: str, model: PPO, env) -> None:
     try:
