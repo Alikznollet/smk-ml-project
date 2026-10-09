@@ -12,9 +12,10 @@ class DefaultActionWrapper(gym.ActionWrapper):
 class SuperMarioKartActionWrapper(gym.ActionWrapper):
     """
     Improved SNES Mario Kart Action Wrapper.
-    Standard SNES layout for gym-retro / stable-retro:
-    0: B, 1: Y, 2: SELECT, 3: START, 4: UP, 5: DOWN, 6: LEFT, 7: RIGHT, 8: A, 9: X, 10: L, 11: R
     """
+
+    # Standard SNES layout for gym-retro / stable-retro:
+    # 0: B, 1: Y, 2: SELECT, 3: START, 4: UP, 5: DOWN, 6: LEFT, 7: RIGHT, 8: A, 9: X, 10: L, 11: R
     
     # Define the exact button order expected by the emulator
     BUTTONS = ["B", "Y", "SELECT", "START", "UP", "DOWN", "LEFT", "RIGHT", "A", "X", "L", "R"]

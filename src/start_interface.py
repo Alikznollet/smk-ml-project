@@ -8,23 +8,16 @@ import stable_retro
 from stable_baselines3 import PPO
 import gymnasium as gym
 import time
+from enum import Enum
 
-from config.config import ExperimentConfig
+import config.config as cfg
 
 import wrappers.action_wrappers as action_wrappers
 
-ACTION_WRAPPERS = {}
-for class_name, cls in inspect.getmembers(action_wrappers, inspect.isclass):
-    if issubclass(cls, gym.ActionWrapper) and cls is not gym.ActionWrapper:
-        desc = cls.__doc__.strip() if cls.__doc__ else class_name
-        label = f"{desc}"
-
-        ACTION_WRAPPERS[label] = cls
-
-# --- DIRECTORY SETUP ---
-BASE_DIR = Path(__file__).resolve().parent
-MODELS_DIR = (BASE_DIR.parent / "models").resolve()
-MODELS_DIR.mkdir(parents=True, exist_ok=True) # Auto-create if it doesn't exist
+class ProcessType(str, Enum):
+    TRAIN = "TRAIN"
+    EVALUATE = "EVALUATE"
+    EXIT = "EXIT"
 
 def get_and_select_wrapper(wrappers_script: types.ModuleType, wrapper_type: type[gym.Wrapper]) -> tuple[str, type]:
     """
@@ -55,8 +48,8 @@ def get_and_select_wrapper(wrappers_script: types.ModuleType, wrapper_type: type
 
     return selected_class_name, WRAPPERS[selected_class_name]
 
-def save_model(name: str, model: PPO, config: ExperimentConfig) -> None:
-    model_dir = MODELS_DIR / name
+def save_model(name: str, model: PPO, config: cfg.ExperimentConfig) -> str:
+    model_dir = cfg.MODELS_DIR / name
     model_dir.mkdir(parents=True, exist_ok=True)
 
     # Define file paths.
@@ -68,186 +61,159 @@ def save_model(name: str, model: PPO, config: ExperimentConfig) -> None:
     config.save(config_path)
 
     print(f"[SYSTEM] Model and config saved to: {model_dir}")
+    return model_dir
 
-def load_config(name: str) -> ExperimentConfig:
+def load_config(name: str) -> cfg.ExperimentConfig:
     """Fetch the model's DNA so we can build its specific environment."""
-    config_path = MODELS_DIR / name / "config.json"
+    config_path = cfg.MODELS_DIR / name / "config.json"
     if not config_path.exists():
         print(f"\n[!] ERROR: Missing config file at {config_path}")
         sys.exit(1)
         
-    return ExperimentConfig.load(config_path)
+    return cfg.ExperimentConfig.load(config_path)
 
 def load_model(name: str, env) -> PPO:
     """Load the AI's brain into the fully prepared environment."""
-    model_path = MODELS_DIR / name / "model.zip"
+    model_path = cfg.MODELS_DIR / name / "model.zip"
     if not model_path.exists():
         print(f"\n[!] ERROR: Missing model weights at {model_path}")
         sys.exit(1)
         
     return PPO.load(model_path, env=env)
 
+def policy_for(space) -> str:
+    if isinstance(space, gym.spaces.Dict):
+        return "MultiInputPolicy"
+    if len(space.shape) == 3:
+        return "CnnPolicy"
+    return "MlpPolicy"
+
 def get_available_models():
     """
     Returns a list of all pre-trained models.
     """
-    valid_exts = {".zip"} # SB3 uses .zip for PPO models
-    return [f.name for f in MODELS_DIR.iterdir() if f.is_file() and f.suffix in valid_exts]
+    return [
+        folder.name
+        for folder in cfg.MODELS_DIR.iterdir()
+        if folder.is_dir()
+        and (folder / "model.zip").exists()
+        and (folder / "config.json").exists()
+    ]
 
-def setup_environment(render_mode, wrappers: list[gym.Wrapper]):
-    """
-    Initializes the Super Mario Kart environment with the following specifications.
+def choose_model() -> str:
+    models = get_available_models()
+    if len(models) == 0:
+        print("[WARNING] No models found on disk.")
+        sys.exit(0)
 
-    - The render mode used.
-    - An user defined Action Wrapper.
-    """
-    data_dir = (BASE_DIR.parent / "data").resolve()
-    stable_retro.data.Integrations.add_custom_path(str(data_dir))
-    
-    # We will add Observation and Action Wrappers here later!
-    env = stable_retro.make(
-        game="SuperMarioKart-Snes",
-        inttype=stable_retro.data.Integrations.CUSTOM,
-        render_mode=render_mode
-    )
-
-    # Wrap the environment using specific action combinations.
-    for wrapper in wrappers:
-        env = wrapper(env)
-
-    return env
+    return questionary.select(
+        "Choose a model",
+        choices=models
+    ).ask()
 
 def main():
     print("=" * 50)
     print("      SUPER MARIO KART - RL PIPELINE")
     print("=" * 50)
 
-    # 1. MAIN MENU: Choose the operational mode
-    action = questionary.select(
+    # Prompt the user what they want to do.
+    process_type = questionary.select(
         "What would you like to do?",
         choices=[
-            "Train a NEW model",
-            "Resume training an EXISTING model",
-            "Evaluate/Watch a trained model",
-            "Exit"
+            questionary.Choice(title="Train", value=ProcessType.TRAIN),
+            questionary.Choice(title="Evaluate", value=ProcessType.EVALUATE),
+            questionary.Choice(title="Exit", value=ProcessType.EXIT)
         ]
     ).ask()
 
-    if not action or action == "Exit":
-        sys.exit(0)
-
-    # 2. MODEL SELECTION & CONFIGURATION
-    model_path = None
-    timesteps = 0
-
-    if action == "Train a NEW model":
-        model_name = questionary.text("Enter a name for the new model (e.g., ppo_mario_v1):").ask()
-        if not model_name: sys.exit(0)
-        model_path = MODELS_DIR / f"{model_name}.zip"
+    match process_type:
+        case ProcessType.EXIT:
+            sys.exit(0)
         
-        timesteps = int(questionary.text(
-            "How many timesteps to train?", 
-            default="100000",
-            validate=lambda text: text.isdigit() and int(text) > 0
-        ).ask())
+        case ProcessType.TRAIN:
+            new: bool = questionary.confirm("Do you want to train a NEW model?").ask()
 
-    elif action in ["Resume training an EXISTING model", "Evaluate/Watch a trained model"]:
-        available_models = get_available_models()
-        if not available_models:
-            print("\n[!] No models found. Please train a new model first.")
-            sys.exit(1)
-            
-        selected_model = questionary.select("Select a model:", choices=available_models).ask()
-        if not selected_model: sys.exit(0)
-        model_path = MODELS_DIR / selected_model
-        
-        if "Resume" in action:
+            # If we want a new model we'll first build the config, then 
+            model_name: str
+            config: cfg.ExperimentConfig
+            env: stable_retro.RetroEnv
+            model: PPO
+            if new:
+                config = cfg.ExperimentConfig.build()
+                env = config.get_environment()
+
+                model_name = (questionary.text(
+                    "What do you want to call the model?",
+                ).ask()).strip()
+                model = PPO(policy_for(env.observation_space), env, verbose=1)
+            else:
+                # Otherwise we grab the model name.
+                model_name = choose_model()
+                config = load_config(model_name)
+                env = config.get_environment()
+                model = load_model(model_name, env)
+
+            # Now get how much steps to continue training for.
             timesteps = int(questionary.text(
-                "How many additional timesteps to train?", 
+                "How many timesteps to train?", 
                 default="50000",
                 validate=lambda text: text.isdigit()
             ).ask())
 
-    # Get ALL needed wrappers
-    action_wrapper_name, action_wrapper = get_and_select_wrapper(action_wrappers, gym.ActionWrapper)
+            # Actually train the model.
+            train_model(model_name, model, config, env, timesteps)
+        
+        case ProcessType.EVALUATE:
+            model_name = choose_model()
+            config = load_config(model_name)
+            env = config.get_environment("human")
+            model = load_model(model_name, env)
 
-    # 3. GRAPHICS TOGGLE
-    # Headless is required for fast training. rgb_array is used for recording/OpenCV.
-    render_choice = questionary.select(
-        "Select Graphics Mode:",
-        choices=[
-            "Headless (Fastest, required for training)",
-            "Record to MP4 (rgb_array)",
-            "Live Window (human/OpenCV)"
-        ]
-    ).ask()
-    
-    if not render_choice: sys.exit(0)
-    
-    render_mode = None
-    if "rgb_array" in render_choice: render_mode = "rgb_array"
-    if "Live Window" in render_choice: render_mode = "human" # Or "rgb_array" if using the OpenCV script
+            evaluate_model(model_name, model, env)
 
-    # ==========================================
-    # EXECUTION BLOCKS
-    # ==========================================
-    print(f"\n[SYSTEM] Initializing environment with render_mode='{render_mode}'...")
-    env = setup_environment(render_mode, [
-        action_wrapper
-    ])
-
+def train_model(model_name: str, model: PPO, config: cfg.ExperimentConfig, env, timesteps: int) -> None:
     try:
-        # --- TRAIN NEW ---
-        if action == "Train a NEW model":
-            print(f"[TRAIN] Creating new PPO model: {model_path.name}")
-            model = PPO("CnnPolicy", env, verbose=1, tensorboard_log="./tensorboard_logs/")
-            model.learn(total_timesteps=timesteps)
-            model.save(str(model_path).replace(".zip", ""))
-            print(f"[TRAIN] Successfully saved to {model_path}")
+        model.learn(total_timesteps=timesteps, reset_num_timesteps=False)
+        config.total_timesteps_trained += timesteps
+        dir = save_model(model_name, model, config)
+        print(f"[TRAIN] Successfully saved to {dir}")
 
-        # --- RESUME TRAINING ---
-        elif action == "Resume training an EXISTING model":
-            print(f"[TRAIN] Loading {model_path.name} to continue training...")
-            model = PPO.load(model_path, env=env)
-            model.learn(total_timesteps=timesteps, reset_num_timesteps=False)
-            model.save(str(model_path).replace(".zip", ""))
-            print(f"[TRAIN] Successfully updated and saved to {model_path}")
+    except KeyboardInterrupt:
+        print("\n[SYSTEM] Run interrupted by user. Cleaning up...")
+    finally:
+        env.close()
+        print("[SYSTEM] Environment closed.")
+    
 
-        # --- EVALUATE / WATCH ---
-        elif action == "Evaluate/Watch a trained model":
-            print(f"[EVAL] Loading {model_path.name} for evaluation...")
-            model = PPO.load(model_path)
+def evaluate_model(model_name: str, model: PPO, env) -> None:
+    try:
+        print(f"[EVAL] Loading {model_name} for evaluation...")
+        
+        obs, info = env.reset()
+        
+        # Target FPS settings
+        target_fps = 60
+        frame_time = 1.0 / target_fps
+        
+        while True:
+            # Start the stopwatch for this frame
+            start_time = time.perf_counter() 
             
-            obs, info = env.reset()
+            # The AI looks at the observation and predicts the best button to press
+            ai_action, _states = model.predict(obs, deterministic=True)
+            obs, reward, terminated, truncated, info = env.step(ai_action)
             
-            # Target FPS settings
-            target_fps = 60
-            frame_time = 1.0 / target_fps
+            elapsed = time.perf_counter() - start_time
+            time_to_sleep = frame_time - elapsed
             
-            while True:
-                # Start the stopwatch for this frame
-                start_time = time.perf_counter() 
-                
-                # The AI looks at the observation and predicts the best button to press
-                ai_action, _states = model.predict(obs, deterministic=True)
-                obs, reward, terminated, truncated, info = env.step(ai_action)
-                
-                # --- FPS LIMITER LOGIC ---
-                # Only delay if we are actually watching it live
-                if render_mode == "human":
-                    # Calculate how long the prediction and environment step took
-                    elapsed = time.perf_counter() - start_time
-                    time_to_sleep = frame_time - elapsed
-                    
-                    # Sleep just enough to lock it to 30 FPS
-                    if time_to_sleep > 0:
-                        time.sleep(time_to_sleep)
-                
-                if terminated or truncated:
-                    print("Episode finished. Resetting...")
-                    obs, info = env.reset()
-                    break # Remove break to loop indefinitely
-
+            # Sleep just enough to lock it to 30 FPS
+            if time_to_sleep > 0:
+                time.sleep(time_to_sleep)
+            
+            if terminated or truncated:
+                print("Episode finished. Resetting...")
+                obs, info = env.reset()
+                break # Remove break to loop indefinitely
     except KeyboardInterrupt:
         print("\n[SYSTEM] Run interrupted by user. Cleaning up...")
     finally:
