@@ -10,6 +10,7 @@ import stable_retro
 
 import wrappers.action_wrappers as actions
 import wrappers.obs_wrappers as observations
+import wrappers.reward_wrappers as rewards
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 MODELS_DIR = (BASE_DIR.parent / "models").resolve()
@@ -81,11 +82,12 @@ class ExperimentConfig:
     # Get all of the wrappers
     action = get_and_select_wrapper(actions, gym.ActionWrapper)
     obs = get_and_select_wrapper(observations, gym.ObservationWrapper)
+    reward = get_and_select_wrapper(rewards, gym.RewardWrapper)
 
     # TODO: Based on Observation choice here alter models.
 
     return cls(
-      [action, obs],
+      [action, obs, reward],
     )
 
 #

@@ -25,7 +25,7 @@ class RetroImageObservationWrapper(gym.ObservationWrapper):
     """Standard Image"""
 
     def observation(self, obs):
-        obs
+        return obs
 
 
 class RetroRamObservationWrapper(gym.ObservationWrapper):
