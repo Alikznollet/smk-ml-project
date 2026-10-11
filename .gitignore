@@ -225,3 +225,6 @@ tensorboard_logs/*
 
 # Models (because too large)
 models/*
+
+# Videos
+videos/*

@@ -1,6 +1,6 @@
 import json
+import datetime
 from dataclasses import dataclass, asdict, field
-from enum import Enum
 from pathlib import Path
 import importlib
 import questionary
@@ -14,6 +14,7 @@ import src.wrappers.reward_wrappers as rewards
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 MODELS_DIR = (BASE_DIR.parent / "models").resolve()
+VIDEO_DIR = (BASE_DIR.parent / "videos").resolve()
 MODELS_DIR.mkdir(parents=True, exist_ok=True) # Auto-create if it doesn't exist
 
 def get_and_select_wrapper(wrappers_script, wrapper_type: type[gym.Wrapper]) -> str:
@@ -87,6 +88,15 @@ class ExperimentConfig:
 			env = wrapper(env)
 
 		env = self.get_reward()(env)
+
+		# If the render mode was provided and is rgb_array we will record.
+		if render_mode == "rgb_array":
+			env = gym.wrappers.RecordVideo(
+				env,
+				video_folder=f"{VIDEO_DIR}/{datetime.datetime.now().isoformat()}",
+				name_prefix="eval",
+				episode_trigger=lambda x: True
+			)
 
 		return env
 

@@ -1,8 +1,6 @@
-import os
-import types
 import sys
-import inspect
-from pathlib import Path
+import numpy as np
+import pygame
 import questionary
 import stable_retro
 from stable_baselines3 import PPO
@@ -18,35 +16,6 @@ class ProcessType(str, Enum):
     TRAIN = "TRAIN"
     EVALUATE = "EVALUATE"
     EXIT = "EXIT"
-
-def get_and_select_wrapper(wrappers_script: types.ModuleType, wrapper_type: type[gym.Wrapper]) -> tuple[str, type]:
-    """
-    Get the wrappers from the scrip provided and then prompt the user to choose one of them.
-   
-    Args:
-        wrappers_script (types.ModuleType): The imported module containing the wrappers.
-        wrapper_type (type[gym.Wrapper]): The type of wrapper we want to be grabbing from the module.
-    
-    Returns:
-        tuple[str, type]: A tuple of the class name and the class instantiator.
-    """
-    WRAPPERS = {}
-    menu_choices: list[questionary.Choice] = []
-
-    for class_name, cls in inspect.getmembers(wrappers_script, inspect.isclass):
-        if issubclass(cls, wrapper_type) and cls is not wrapper_type:
-            desc = cls.__doc__.strip() if cls.__doc__ else class_name
-            label = f"{desc}"
-
-            WRAPPERS[class_name] = cls
-            menu_choices.append(questionary.Choice(title=label, value=class_name))
-
-    selected_class_name = questionary.select(
-        f"Select an {wrapper_type.__name__}:",
-        choices=menu_choices
-    ).ask()
-
-    return selected_class_name, WRAPPERS[selected_class_name]
 
 def save_model(name: str, model: PPO, config: cfg.ExperimentConfig) -> str:
     model_dir = cfg.MODELS_DIR / name
@@ -168,7 +137,7 @@ def main():
         case ProcessType.EVALUATE:
             model_name = choose_model()
             config = load_config(model_name)
-            env = config.get_environment("human")
+            env = config.get_environment(render_mode="rgb_array") # Will trigger recording and live view.
             model = load_model(model_name, env, config)
 
             evaluate_model(model_name, model, env)
@@ -200,8 +169,12 @@ def train_model(model_name: str, model: PPO, config: cfg.ExperimentConfig, env, 
 def evaluate_model(model_name: str, model: PPO, env) -> None:
     try:
         print(f"[EVAL] Loading {model_name} for evaluation...")
-        
         obs, info = env.reset()
+
+        # Initialize pygame
+        pygame.init()
+        screen = pygame.display.set_mode((768, 672))
+        pygame.display.set_caption(f"Evaluating: {model_name}")
         
         # Target FPS settings
         target_fps = 60
@@ -214,6 +187,20 @@ def evaluate_model(model_name: str, model: PPO, env) -> None:
             # The AI looks at the observation and predicts the best button to press
             ai_action, _states = model.predict(obs, deterministic=True)
             obs, reward, terminated, truncated, info = env.step(ai_action)
+
+            frame = env.render()
+            if frame is not None:
+                # Pygame expects the array rotated to (Width, Height, Channels)
+                rotated_frame = np.transpose(frame, (1, 0, 2))
+                surface = pygame.surfarray.make_surface(rotated_frame)
+                
+                # Scale the image and draw it to the screen
+                scaled_surface = pygame.transform.scale(surface, (768, 672))
+                screen.blit(scaled_surface, (0, 0))
+                pygame.display.flip()
+                
+                # Prevent the window from freezing in the OS
+                pygame.event.pump()
             
             elapsed = time.perf_counter() - start_time
             time_to_sleep = frame_time - elapsed
@@ -225,11 +212,13 @@ def evaluate_model(model_name: str, model: PPO, env) -> None:
             if terminated or truncated:
                 print("Episode finished. Resetting...")
                 obs, info = env.reset()
-                break # Remove break to loop indefinitely
+                # Without break here the game will go until closed.
+
     except KeyboardInterrupt:
         print("\n[SYSTEM] Run interrupted by user. Cleaning up...")
     finally:
         env.close()
+        pygame.quit()
         print("[SYSTEM] Environment closed.")
 
 if __name__ == "__main__":
