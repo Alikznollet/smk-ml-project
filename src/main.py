@@ -4,12 +4,13 @@ import pygame
 import questionary
 import stable_retro
 from stable_baselines3 import PPO
-from stable_baselines3.common.vec_env import SubprocVecEnv, VecTransposeImage
+from stable_baselines3.common.vec_env import SubprocVecEnv, VecTransposeImage, DummyVecEnv, VecFrameStack
 from stable_baselines3.common.callbacks import CheckpointCallback, EvalCallback
 from stable_baselines3.common.logger import configure
 from stable_baselines3.common.monitor import Monitor
 import gymnasium as gym
 import time
+import multiprocessing
 from enum import Enum
 
 # Project specific imports
@@ -19,6 +20,38 @@ class ProcessType(str, Enum):
     TRAIN = "TRAIN"
     EVALUATE = "EVALUATE"
     EXIT = "EXIT"
+
+# TODO: Make frame stacking optional.
+def build_vectorized_env(config, num_envs=1, render_mode=None):
+    """Builds a multiprocess environment, applies transposes, and stacks frames."""
+    def make_env():
+        e = config.get_environment(render_mode=render_mode)
+        # Monitor is required for training/eval stats, but gets in the way of manual watching
+        return e if render_mode else Monitor(e)
+        
+    # 1. Spawn Environments: 
+    # Use SubprocVecEnv for training (bypasses the 1-emulator limit).
+    # Use DummyVecEnv for manual evaluation (keeps the window in the main OS thread).
+    if render_mode:
+        vec_env = DummyVecEnv([make_env])
+    else:
+        vec_env = SubprocVecEnv([make_env for _ in range(num_envs)])
+        
+    # 2. Fix Image Dimensions (Dynamic Check)
+    obs_space = vec_env.observation_space
+    is_image = isinstance(obs_space, gym.spaces.Box) and len(obs_space.shape) == 3
+    is_dict_with_image = isinstance(obs_space, gym.spaces.Dict) and any(
+        isinstance(s, gym.spaces.Box) and len(s.shape) == 3 for s in obs_space.spaces.values()
+    )
+    
+    if is_image or is_dict_with_image:
+        vec_env = VecTransposeImage(vec_env)
+        
+    # 3. Add Memory (Frame Stacking)
+    # Stacks the last 4 frames together so the AI can perceive velocity and turn direction.
+    vec_env = VecFrameStack(vec_env, n_stack=4)
+    
+    return vec_env
 
 def save_model(name: str, model: PPO, config: cfg.ExperimentConfig) -> str:
     model_dir = cfg.MODELS_DIR / name
@@ -110,6 +143,17 @@ def main():
                 ]
             ).ask() # We do it this way as to not have to leave the arrow keys.
 
+            # We'll ask the user how many cores to use.
+            max_cores = multiprocessing.cpu_count()
+            recommended = max(1, max_cores - 2) # Leave at least 2 cores alive.
+
+            num_envs = int(questionary.text(
+                f"How many parallel environments? (Max: {max_cores}, Recommended: {recommended})",
+                default=str(recommended),
+                validate=lambda text: text.isdigit() and 1 <= int(text) <= max_cores
+            ).ask())
+            # TODO: Make frame stacking optional in the config.
+
             # If we want a new model we'll first build the config, then 
             model_name: str
             config: cfg.ExperimentConfig
@@ -118,7 +162,7 @@ def main():
             if new:
                 config = cfg.ExperimentConfig.build()
                 config.set_reward()
-                env = config.get_environment()
+                env = build_vectorized_env(config=config, num_envs=num_envs)
 
                 model_name = (questionary.text(
                     "What do you want to call the model?",
@@ -129,7 +173,7 @@ def main():
                 model_name = choose_model()
                 config = load_config(model_name)
                 config.set_reward()
-                env = config.get_environment()
+                env = build_vectorized_env(config=config, num_envs=num_envs)
                 model = load_model(model_name, env, config)
 
             # Add a logger to the model
@@ -150,7 +194,7 @@ def main():
         case ProcessType.EVALUATE:
             model_name = choose_model()
             config = load_config(model_name)
-            env = config.get_environment(render_mode="rgb_array") # Will trigger recording and live view.
+            env = build_vectorized_env(config, render_mode="rgb_array") # Will trigger recording and live view.
             model = load_model(model_name, env, config)
 
             evaluate_model(model_name, model, env)
@@ -163,23 +207,7 @@ def train_model(model_name: str, model: PPO, config: cfg.ExperimentConfig, env, 
         name_prefix="model",
     )
 
-    # Make another env for evaluation.
-    def make_eval_env():
-        e = config.get_environment()
-        return Monitor(e)
-
-    eval_env = SubprocVecEnv([make_eval_env])
-    obs_space = eval_env.observation_space
-
-    is_image = isinstance(obs_space, gym.spaces.Box) and len(obs_space.shape) == 3
-    is_dict_with_image = isinstance(obs_space, gym.spaces.Dict) and any(
-        isinstance(s, gym.spaces.Box) and len(s.shape) == 3 for s in obs_space.spaces.values()
-    )
-
-    # need to make sure eval works correclty when image based.
-    if is_image or is_dict_with_image:
-        eval_env = VecTransposeImage(eval_env)
-
+    eval_env = build_vectorized_env(config, num_envs=1)
     eval_callback = EvalCallback(
         eval_env=eval_env,
         best_model_save_path=str(cfg.MODELS_DIR / model_name),
@@ -196,7 +224,7 @@ def train_model(model_name: str, model: PPO, config: cfg.ExperimentConfig, env, 
             callback=[checkpoint_callback, eval_callback]
         )
 
-        config.add_steps(model.num_timestep - config.total_timesteps_trained)
+        config.add_steps(model.num_timesteps - config.total_timesteps_trained)
         dir = save_model(model_name, model, config)
         print(f"[TRAIN] Successfully saved to {dir}")
 
@@ -204,10 +232,11 @@ def train_model(model_name: str, model: PPO, config: cfg.ExperimentConfig, env, 
         print("\n[SYSTEM] Run interrupted by user. Cleaning up...")
 
         # Do the Bookkeeping.
-        config.add_steps(model.num_timestep - config.total_timesteps_trained)
+        config.add_steps(model.num_timesteps - config.total_timesteps_trained)
         save_model(model_name, model, config)
     finally:
         env.close()
+        eval_env.close()
         print("[SYSTEM] Environment closed.")
 
 def evaluate_model(model_name: str, model: PPO, env) -> None:
