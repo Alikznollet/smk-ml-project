@@ -4,7 +4,10 @@ import pygame
 import questionary
 import stable_retro
 from stable_baselines3 import PPO
-from stable_baselines3.common.callbacks import CheckpointCallback
+from stable_baselines3.common.vec_env import SubprocVecEnv, VecTransposeImage
+from stable_baselines3.common.callbacks import CheckpointCallback, EvalCallback
+from stable_baselines3.common.logger import configure
+from stable_baselines3.common.monitor import Monitor
 import gymnasium as gym
 import time
 from enum import Enum
@@ -100,7 +103,12 @@ def main():
             sys.exit(0)
         
         case ProcessType.TRAIN:
-            new: bool = questionary.confirm("Do you want to train a NEW model?").ask()
+            new: bool = questionary.select("Do you want to train a NEW model?", 
+                choices=[
+                    questionary.Choice(title="Yes", value=True),
+                    questionary.Choice(title="No", value=False)
+                ]
+            ).ask() # We do it this way as to not have to leave the arrow keys.
 
             # If we want a new model we'll first build the config, then 
             model_name: str
@@ -124,6 +132,11 @@ def main():
                 env = config.get_environment()
                 model = load_model(model_name, env, config)
 
+            # Add a logger to the model
+            model_log_path = str(cfg.MODELS_DIR / model_name / "logs")
+            logger = configure(model_log_path, ["stdout", "tensorboard"])
+            model.set_logger(logger=logger)
+
             # Now get how much steps to continue training for.
             timesteps = int(questionary.text(
                 "How many timesteps to train?", 
@@ -144,15 +157,46 @@ def main():
 
 def train_model(model_name: str, model: PPO, config: cfg.ExperimentConfig, env, timesteps: int) -> None:
     checkpoint_dir = cfg.MODELS_DIR / model_name / "checkpoints"
-    callback = CheckpointCallback(
+    checkpoint_callback = CheckpointCallback(
         save_freq=50_000,
         save_path=str(checkpoint_dir),
         name_prefix="model",
     )
 
+    # Make another env for evaluation.
+    def make_eval_env():
+        e = config.get_environment()
+        return Monitor(e)
+
+    eval_env = SubprocVecEnv([make_eval_env])
+    obs_space = eval_env.observation_space
+
+    is_image = isinstance(obs_space, gym.spaces.Box) and len(obs_space.shape) == 3
+    is_dict_with_image = isinstance(obs_space, gym.spaces.Dict) and any(
+        isinstance(s, gym.spaces.Box) and len(s.shape) == 3 for s in obs_space.spaces.values()
+    )
+
+    # need to make sure eval works correclty when image based.
+    if is_image or is_dict_with_image:
+        eval_env = VecTransposeImage(eval_env)
+
+    eval_callback = EvalCallback(
+        eval_env=eval_env,
+        best_model_save_path=str(cfg.MODELS_DIR / model_name),
+        log_path=str(cfg.MODELS_DIR / model_name / "logs"),
+        eval_freq=10_000,
+        deterministic=True,
+        render=False
+    )
+
     try:
-        model.learn(total_timesteps=timesteps, reset_num_timesteps=False, callback=callback)
-        config.add_steps(model.num_timesteps)
+        model.learn(
+            total_timesteps=timesteps, 
+            reset_num_timesteps=False, 
+            callback=[checkpoint_callback, eval_callback]
+        )
+
+        config.add_steps(model.num_timestep - config.total_timesteps_trained)
         dir = save_model(model_name, model, config)
         print(f"[TRAIN] Successfully saved to {dir}")
 
@@ -160,7 +204,7 @@ def train_model(model_name: str, model: PPO, config: cfg.ExperimentConfig, env, 
         print("\n[SYSTEM] Run interrupted by user. Cleaning up...")
 
         # Do the Bookkeeping.
-        config.add_steps(model.num_timesteps)
+        config.add_steps(model.num_timestep - config.total_timesteps_trained)
         save_model(model_name, model, config)
     finally:
         env.close()

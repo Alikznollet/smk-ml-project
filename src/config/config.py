@@ -7,6 +7,8 @@ import questionary
 import inspect
 import gymnasium as gym
 import stable_retro
+from rich.console import Console
+from rich.table import Table
 
 import src.wrappers.action_wrappers as actions
 import src.wrappers.obs_wrappers as observations
@@ -15,6 +17,7 @@ import src.wrappers.reward_wrappers as rewards
 BASE_DIR = Path(__file__).resolve().parent.parent
 MODELS_DIR = (BASE_DIR.parent / "models").resolve()
 VIDEO_DIR = (BASE_DIR.parent / "videos").resolve()
+LOGS_DIR = (BASE_DIR.parent / "tensorboard-logs").resolve()
 MODELS_DIR.mkdir(parents=True, exist_ok=True) # Auto-create if it doesn't exist
 
 def get_and_select_wrapper(wrappers_script, wrapper_type: type[gym.Wrapper]) -> str:
@@ -56,6 +59,22 @@ class ExperimentConfig:
 		return str_to_class(self.reward_history[-1]["reward"])
 
 	def set_reward(self) -> None:
+		# Prints the previous rewards.
+		if len(self.reward_history) > 0:
+			print() # Some breathing room.
+			console = Console()
+			table = Table(title="Training Reward History", show_header=True, header_style="bold magenta")
+
+			table.add_column("Reward Wrapper", style="cyan")
+			table.add_column("Steps Trained", justify="right", style="green")
+
+			for history in self.reward_history:
+				wrapper_name = history["reward"].split('.')[-1]
+				table.add_row(wrapper_name, f"{history['steps']:,}")
+
+			console.print(table)
+			print() # Adds some breathng room.
+
 		reward = get_and_select_wrapper(rewards, gym.RewardWrapper)
 		self.reward_history.append({
 			"reward": reward,

@@ -16,6 +16,8 @@ dependencies = [
     "stable-baselines3[extra]>=2.9.0",
     "stable-retro>=1.0.1",
     "pygame>=2.5.0",
+    "rich>=15.0.0",
+    "tensorboard>=2.21.0",
 ]
 
 [project.scripts]
