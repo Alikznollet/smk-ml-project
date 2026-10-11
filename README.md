@@ -25,7 +25,7 @@ After obtaining the rom, you will need to put it in the ***data/SuperMarioKart-S
 **4. Run the Project**  
 Make sure to always run your scripts through the uv virtual environment so it can locate the installed packages:
 ```bash
-uv run python src/smk_ml_project/test_live.py
+uv run start
 ```
 
 //TODO add here as project gets better and more defined archi

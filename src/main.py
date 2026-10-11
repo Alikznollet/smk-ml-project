@@ -11,9 +11,8 @@ import gymnasium as gym
 import time
 from enum import Enum
 
-import config.config as cfg
-
-import wrappers.action_wrappers as action_wrappers
+# Project specific imports
+from src.config import config as cfg
 
 class ProcessType(str, Enum):
     TRAIN = "TRAIN"

@@ -8,9 +8,9 @@ import inspect
 import gymnasium as gym
 import stable_retro
 
-import wrappers.action_wrappers as actions
-import wrappers.obs_wrappers as observations
-import wrappers.reward_wrappers as rewards
+import src.wrappers.action_wrappers as actions
+import src.wrappers.obs_wrappers as observations
+import src.wrappers.reward_wrappers as rewards
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 MODELS_DIR = (BASE_DIR.parent / "models").resolve()
@@ -103,8 +103,6 @@ class ExperimentConfig:
 
 	@classmethod
 	def build(cls) -> "ExperimentConfig":
-		print("\n--- Model Configuration ---")
-
 		# Get all of the wrappers
 		action = get_and_select_wrapper(actions, gym.ActionWrapper)
 		obs = get_and_select_wrapper(observations, gym.ObservationWrapper)
