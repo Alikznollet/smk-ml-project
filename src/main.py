@@ -21,15 +21,13 @@ class ProcessType(str, Enum):
     EVALUATE = "EVALUATE"
     EXIT = "EXIT"
 
-# TODO: Make frame stacking optional.
-def build_vectorized_env(config, num_envs=1, render_mode=None):
+def build_vectorized_env(config: cfg.ExperimentConfig, num_envs=1, render_mode=None):
     """Builds a multiprocess environment, applies transposes, and stacks frames."""
     def make_env():
         e = config.get_environment(render_mode=render_mode)
         # Monitor is required for training/eval stats, but gets in the way of manual watching
         return e if render_mode else Monitor(e)
         
-    # 1. Spawn Environments: 
     # Use SubprocVecEnv for training (bypasses the 1-emulator limit).
     # Use DummyVecEnv for manual evaluation (keeps the window in the main OS thread).
     if render_mode:
@@ -37,19 +35,20 @@ def build_vectorized_env(config, num_envs=1, render_mode=None):
     else:
         vec_env = SubprocVecEnv([make_env for _ in range(num_envs)])
         
-    # 2. Fix Image Dimensions (Dynamic Check)
+    # Dynamic check to fix dimensions.
     obs_space = vec_env.observation_space
     is_image = isinstance(obs_space, gym.spaces.Box) and len(obs_space.shape) == 3
     is_dict_with_image = isinstance(obs_space, gym.spaces.Dict) and any(
         isinstance(s, gym.spaces.Box) and len(s.shape) == 3 for s in obs_space.spaces.values()
     )
-    
+
+    # If we are working with an image model we have to transpose it.
     if is_image or is_dict_with_image:
         vec_env = VecTransposeImage(vec_env)
         
-    # 3. Add Memory (Frame Stacking)
-    # Stacks the last 4 frames together so the AI can perceive velocity and turn direction.
-    vec_env = VecFrameStack(vec_env, n_stack=4)
+    # Stacks the last n frames together so the AI can perceive velocity and turn direction.
+    if config.n_framestack > 1:
+        vec_env = VecFrameStack(vec_env, n_stack=config.n_framestack)
     
     return vec_env
 
@@ -152,7 +151,6 @@ def main():
                 default=str(recommended),
                 validate=lambda text: text.isdigit() and 1 <= int(text) <= max_cores
             ).ask())
-            # TODO: Make frame stacking optional in the config.
 
             # If we want a new model we'll first build the config, then 
             model_name: str
@@ -221,7 +219,8 @@ def train_model(model_name: str, model: PPO, config: cfg.ExperimentConfig, env, 
         model.learn(
             total_timesteps=timesteps, 
             reset_num_timesteps=False, 
-            callback=[checkpoint_callback, eval_callback]
+            callback=[checkpoint_callback, eval_callback],
+            progress_bar=True
         )
 
         config.add_steps(model.num_timesteps - config.total_timesteps_trained)
@@ -274,6 +273,13 @@ def evaluate_model(model_name: str, model: PPO, env) -> None:
                 
                 # Prevent the window from freezing in the OS
                 pygame.event.pump()
+
+                # Check for any window events.
+                for event in pygame.event.get():
+                    if event.type == pygame.QUIT:
+                        env.close()
+                        pygame.quit()
+                        return
             
             elapsed = time.perf_counter() - start_time
             time_to_sleep = frame_time - elapsed

@@ -28,4 +28,7 @@ Make sure to always run your scripts through the uv virtual environment so it ca
 uv run start
 ```
 
-//TODO add here as project gets better and more defined archi
+### Training Rules
+
+1. Whenever a Wrapper is used by a model you care about, you are to no longer change the code or class name of that wrapper. If you want to modify and iterate on it, make another class!
+

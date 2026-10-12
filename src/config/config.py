@@ -46,6 +46,7 @@ HYPERPARAM_PRESETS = {
 class ExperimentConfig:
 	wrappers: list[str]
 	total_timesteps_trained: int = 0
+	n_framestack: int = 1
 	hyperparams: dict = field(default_factory=dict)
 	reward_history: list[dict] = field(default_factory=list)
 
@@ -82,6 +83,9 @@ class ExperimentConfig:
 		})
 
 	def add_steps(self, steps: int) -> None:
+		"""
+		Steps here is supposed to be the currently performed steps in that training session.
+		"""
 		self.total_timesteps_trained += steps
 		self.reward_history[-1]["steps"] += steps
 
@@ -138,11 +142,18 @@ class ExperimentConfig:
 
 		hyperparams = questionary.select("PPO hyperparameters:", choices=list(HYPERPARAM_PRESETS)).ask()
 
+		n_framestack = int(questionary.text(
+			f"How frames to stack?",
+			default=str(4),
+			validate=lambda text: text.isdigit() and int(text) >= 1
+		).ask())
+
 		# TODO: Based on Observation choice here alter models.
 
 		return cls(
 			[action, obs],
-			hyperparams=HYPERPARAM_PRESETS[hyperparams]
+			hyperparams=HYPERPARAM_PRESETS[hyperparams],
+			n_framestack=n_framestack
 		)
 
 #
