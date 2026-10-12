@@ -242,7 +242,7 @@ def train_model(model_name: str, model: PPO, config: cfg.ExperimentConfig, env, 
 def evaluate_model(model_name: str, model: PPO, env) -> None:
     try:
         print(f"[EVAL] Loading {model_name} for evaluation...")
-        obs, info = env.reset()
+        obs = env.reset()
 
         # Initialize pygame
         pygame.init()
@@ -259,7 +259,7 @@ def evaluate_model(model_name: str, model: PPO, env) -> None:
             
             # The AI looks at the observation and predicts the best button to press
             ai_action, _states = model.predict(obs, deterministic=True)
-            obs, reward, terminated, truncated, info = env.step(ai_action)
+            obs, rewards, dones, infos = env.step(ai_action)
 
             frame = env.render()
             if frame is not None:
@@ -282,9 +282,8 @@ def evaluate_model(model_name: str, model: PPO, env) -> None:
             if time_to_sleep > 0:
                 time.sleep(time_to_sleep)
             
-            if terminated or truncated:
+            if dones[0]:
                 print("Episode finished. Resetting...")
-                obs, info = env.reset()
                 # Without break here the game will go until closed.
 
     except KeyboardInterrupt:
