@@ -200,7 +200,7 @@ def main():
 def train_model(model_name: str, model: PPO, config: cfg.ExperimentConfig, env, timesteps: int) -> None:
     checkpoint_dir = cfg.MODELS_DIR / model_name / "checkpoints"
     checkpoint_callback = CheckpointCallback(
-        save_freq=50_000,
+        save_freq=max(50_000 // env.num_envs, 1), # Total comes to 50000 then.
         save_path=str(checkpoint_dir),
         name_prefix="model",
     )
@@ -210,7 +210,7 @@ def train_model(model_name: str, model: PPO, config: cfg.ExperimentConfig, env, 
         eval_env=eval_env,
         best_model_save_path=str(cfg.MODELS_DIR / model_name),
         log_path=str(cfg.MODELS_DIR / model_name / "logs"),
-        eval_freq=10_000,
+        eval_freq=max(10_000 // env.num_envs, 1), # Total comes to 10000 then.
         deterministic=True,
         render=False
     )

@@ -9,7 +9,7 @@ class DefaultActionWrapper(gym.ActionWrapper):
     def action(self, action_idx):
         return action_idx
 
-class SuperMarioKartActionWrapper(gym.ActionWrapper):
+class SuperMarioKartActionWrapperV1(gym.ActionWrapper):
     """
     Improved SNES Mario Kart Action Wrapper.
     """
@@ -20,7 +20,7 @@ class SuperMarioKartActionWrapper(gym.ActionWrapper):
     # Define the exact button order expected by the emulator
     BUTTONS = ["B", "Y", "SELECT", "START", "UP", "DOWN", "LEFT", "RIGHT", "A", "X", "L", "R"]
 
-    def __init__(self, env, action_level="complex"):
+    def __init__(self, env, action_level="simple"):
         super().__init__(env)
         
         # Create a lookup dictionary mapping string names to their array index
