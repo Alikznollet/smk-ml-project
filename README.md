@@ -32,3 +32,14 @@ uv run start
 
 1. Whenever a Wrapper is used by a model you care about, you are to no longer change the code or class name of that wrapper. If you want to modify and iterate on it, make another class!
 
+### Important RAM States.
+
+#### "surface"
+
+64 = Road,
+84 = Offroad
+128 = Wall
+
+// TODO: Look for a lot more handy ram states
+
+RAM VALUES: https://datacrystal.tcrf.net/wiki/Super_Mario_Kart/RAM_map

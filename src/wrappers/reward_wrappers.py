@@ -45,11 +45,11 @@ class MarioKartRewardWrapperV1(gym.RewardWrapper):
 	"""V1 Reward Function"""
 	def __init__(self, env):
 		super().__init__(env)
-		self.frames_stuck = 0
-		self.highest_checkpoint_reached = 0
+		self.highest_checkpoint_reached = None
 		self.current_lap = 0
 		self.total_frames = 0
-		self.frames_no_speed = 0  # NEW: Track dead-stops
+		self.frames_off_road = 0  # Replaced the old speed timer
+		self.frames_lazy = 0
 
 	def step(self, action):
 		obs, reward, terminated, truncated, info = self.env.step(action)
@@ -59,12 +59,17 @@ class MarioKartRewardWrapperV1(gym.RewardWrapper):
 		lap = info.get('lap', 0)
 		is_reversed = info.get('isTurnedAround', 0)
 		speed = info.get('kart1_speed', 0)
+		surface = info.get('surface', 64)  # Default to Road
 		
 		absolute_progress = (lap * 12) + checkpoint
 		custom_reward = 0.0
-		
-		# 1. DENSE REWARD: Reward momentum!
-		if speed > 10:
+
+		# Lock in the starting line on Frame 1
+		if self.highest_checkpoint_reached is None:
+			self.highest_checkpoint_reached = absolute_progress
+			
+		# 1. DENSE REWARD: Only reward momentum if on the Road (64)!
+		if speed > 10 and surface == 64:
 			custom_reward += speed / 1000.0  
 			
 		# 2. THE WRONG WAY CHECK
@@ -77,27 +82,48 @@ class MarioKartRewardWrapperV1(gym.RewardWrapper):
 			self.highest_checkpoint_reached = absolute_progress
 			custom_reward += 10.0  
 			
-		# 4. CRASH FAST-FAIL (The new fix)
-		# Give it 60 frames (1 second) to get off the starting grid.
-		# After that, if speed drops below 5 for 30 consecutive frames (0.5 seconds), kill it.
-		if self.total_frames > 60:
-			if speed < 5:
-				self.frames_no_speed += 1
-			else:
-				self.frames_no_speed = 0
-				
-		if self.frames_no_speed > 30:
+		# 4. THE SURFACE FAST-FAIL (The Ultimate Fix)
+		if surface == 128:
+			# Hit a wall: Instant death.
 			truncated = True
-			custom_reward -= 20.0  # Swift, clear punishment for crashing
+			custom_reward -= 20.0
+			
+		elif surface == 84:
+			# Hit the sand: Start the 15-frame death timer
+			self.frames_off_road += 1
+			custom_reward -= 0.1  # Tiny bleed penalty for dirt driving
+		else:
+			# Back on the road, reset the timer!
+			self.frames_off_road = 0
+			
+		# If in the sand for more than 0.25 seconds, kill it.
+		if self.frames_off_road > 15:
+			truncated = True
+			custom_reward -= 20.0
+
+		# 5. THE LAZY TIMER (Anti-Pacifist Fix)
+		# Give it 300 frames (5 seconds) to let Lakitu finish the starting countdown.
+		if self.total_frames > 300:
+			# If the kart is barely moving...
+			if speed < 100:
+				self.frames_lazy += 1
+			else:
+				self.frames_lazy = 0
+				
+			# If it refuses to drive for 2 seconds (120 frames), kill it!
+			if self.frames_lazy > 120:
+				truncated = True
+				custom_reward -= 20.0  # Massive penalty for being lazy
 			
 		# 5. TIME LIMIT CHECK (Failsafe)
 		if self.total_frames > 7200:
 			truncated = True
 
+		# Reset all trackers when the episode ends
 		if terminated or truncated:
-			self.highest_checkpoint_reached = 0
+			self.highest_checkpoint_reached = None 
 			self.current_lap = 0
 			self.total_frames = 0
-			self.frames_no_speed = 0
+			self.frames_off_road = 0
 			
 		return obs, custom_reward, terminated, truncated, info

@@ -78,12 +78,16 @@ def load_config(name: str) -> cfg.ExperimentConfig:
 
 def load_model(name: str, env, config: cfg.ExperimentConfig) -> PPO:
     """Load the AI's brain into the fully prepared environment."""
+    best_path = cfg.MODELS_DIR / name / "best_model.zip"
     model_path = cfg.MODELS_DIR / name / "model.zip"
-    if not model_path.exists():
+
+    if model_path.exists():
+        return PPO.load(model_path, env=env, **config.hyperparams)
+    elif best_path.exists():
+        return PPO.load(best_path, env=env, **config.hyperparams)
+    else:
         print(f"\n[!] ERROR: Missing model weights at {model_path}")
         sys.exit(1)
-        
-    return PPO.load(model_path, env=env, **config.hyperparams)
 
 def policy_for(space) -> str:
     if isinstance(space, gym.spaces.Dict):
@@ -97,10 +101,10 @@ def get_available_models():
     Returns a list of all pre-trained models.
     """
     return [
-        folder.name
+        folder.name + (" (ONGOING)" if not (folder / "model.zip").exists() else "")
         for folder in cfg.MODELS_DIR.iterdir()
         if folder.is_dir()
-        and (folder / "model.zip").exists()
+        and ((folder / "model.zip").exists() or (folder / "best_model.zip").exists())
         and (folder / "config.json").exists()
     ]
 
@@ -113,7 +117,7 @@ def choose_model() -> str:
     return questionary.select(
         "Choose a model",
         choices=models
-    ).ask()
+    ).ask().split(" ")[0]
 
 def main():
     print("=" * 50)
@@ -198,6 +202,9 @@ def main():
             evaluate_model(model_name, model, env)
 
 def train_model(model_name: str, model: PPO, config: cfg.ExperimentConfig, env, timesteps: int) -> None:
+    # First of all write the current config.json
+    config.save(cfg.MODELS_DIR / model_name / "config.json")
+
     checkpoint_dir = cfg.MODELS_DIR / model_name / "checkpoints"
     checkpoint_callback = CheckpointCallback(
         save_freq=max(50_000 // env.num_envs, 1), # Total comes to 50000 then.
@@ -259,6 +266,16 @@ def evaluate_model(model_name: str, model: PPO, env) -> None:
             # The AI looks at the observation and predicts the best button to press
             ai_action, _states = model.predict(obs, deterministic=True)
             obs, rewards, dones, infos = env.step(ai_action)
+
+            info = infos[0] 
+            speed = info.get('kart1_speed', 0)
+            ckpt = info.get('current_checkpoint', 0)
+            lap = info.get('lap', 0)
+            rev = info.get('isTurnedAround', 0)
+            surf = info.get('surface', 0)
+            
+            # Use carriage return (\r) to overwrite the same line instead of spamming the console
+            print(f"Speed: {speed:4} | Ckpt: {ckpt:2} | Lap: {lap:2} | Reversed: {rev} | Surf: {surf:3}", end="\r")
 
             frame = env.render()
             if frame is not None:
