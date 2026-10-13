@@ -41,7 +41,6 @@ def choose_state() :
 			"SuperMarioKart-Snes",
 			inttype=stable_retro.data.Integrations.CUSTOM,
 		)
-		print(states)
 
 		chosen_state = questionary.select(
 				"Choose a starting state.",
@@ -63,7 +62,9 @@ class ExperimentConfig:
 	total_timesteps_trained: int = 0
 	n_framestack: int = 1
 	hyperparams: dict = field(default_factory=dict)
-	reward_history: list[dict] = field(default_factory=list)
+
+	# History of states, rewards and the amount of steps spent on them.
+	history: list[dict] = field(default_factory=list)
 
 	def get_wrappers(self) -> list[type]:
 		inst_wrappers: list[type] = []
@@ -72,14 +73,14 @@ class ExperimentConfig:
 		return inst_wrappers
 
 	def get_reward(self) -> type:
-		return str_to_class(self.reward_history[-1]["reward"])
+		return str_to_class(self.history[-1]["reward"])
 
 	def get_state(self):
-		return self.reward_history[-1]["state"]
+		return self.history[-1]["state"]
 
 	def set_reward_and_state(self) -> None:
 		# Prints the previous rewards.
-		if len(self.reward_history) > 0:
+		if len(self.history) > 0:
 			print() # Some breathing room.
 			console = Console()
 			table = Table(title="Training Reward History", show_header=True, header_style="bold magenta")
@@ -87,7 +88,7 @@ class ExperimentConfig:
 			table.add_column("Reward Wrapper", style="cyan")
 			table.add_column("Steps Trained", justify="right", style="green")
 
-			for history in self.reward_history:
+			for history in self.history:
 				wrapper_name = history["reward"].split('.')[-1]
 				table.add_row(wrapper_name, f"{history['steps']:,}")
 
@@ -96,7 +97,7 @@ class ExperimentConfig:
 
 		reward = get_and_select_wrapper(rewards, gym.RewardWrapper)
 		state = choose_state()
-		self.reward_history.append({
+		self.history.append({
 			"reward": reward,
 			"state": state,
 			"steps": 0
@@ -107,7 +108,7 @@ class ExperimentConfig:
 		Steps here is supposed to be the currently performed steps in that training session.
 		"""
 		self.total_timesteps_trained += steps
-		self.reward_history[-1]["steps"] += steps
+		self.history[-1]["steps"] += steps
 
 	def get_environment(self, render_mode: str | None = None):
 		"""

@@ -1,0 +1,106 @@
+import sys
+import questionary
+from stable_baselines3 import PPO
+from stable_baselines3.common.vec_env import SubprocVecEnv, VecTransposeImage, DummyVecEnv, VecFrameStack
+from stable_baselines3.common.monitor import Monitor
+import gymnasium as gym
+
+from src.config import config as cfg
+
+def build_vectorized_env(config: cfg.ExperimentConfig, num_envs=1, render_mode=None):
+    """Builds a multiprocess environment, applies transposes, and stacks frames."""
+    def make_env():
+        e = config.get_environment(render_mode=render_mode)
+        # Monitor is required for training/eval stats, but gets in the way of manual watching
+        return e if render_mode else Monitor(e)
+        
+    # Use SubprocVecEnv for training (bypasses the 1-emulator limit).
+    # Use DummyVecEnv for manual evaluation (keeps the window in the main OS thread).
+    if render_mode:
+        vec_env = DummyVecEnv([make_env])
+    else:
+        vec_env = SubprocVecEnv([make_env for _ in range(num_envs)])
+        
+    # Dynamic check to fix dimensions.
+    obs_space = vec_env.observation_space
+    is_image = isinstance(obs_space, gym.spaces.Box) and len(obs_space.shape) == 3
+    is_dict_with_image = isinstance(obs_space, gym.spaces.Dict) and any(
+        isinstance(s, gym.spaces.Box) and len(s.shape) == 3 for s in obs_space.spaces.values()
+    )
+
+    # If we are working with an image model we have to transpose it.
+    if is_image or is_dict_with_image:
+        vec_env = VecTransposeImage(vec_env)
+        
+    # Stacks the last n frames together so the AI can perceive velocity and turn direction.
+    if config.n_framestack > 1:
+        vec_env = VecFrameStack(vec_env, n_stack=config.n_framestack)
+    
+    return vec_env
+
+def save_model(name: str, model: PPO, config: cfg.ExperimentConfig) -> str:
+    model_dir = cfg.MODELS_DIR / name
+    model_dir.mkdir(parents=True, exist_ok=True)
+
+    # Define file paths.
+    model_path = model_dir / "model"
+    config_path = model_dir / "config.json"
+
+    # Save all.
+    model.save(str(model_path))
+    config.save(config_path)
+
+    print(f"[SYSTEM] Model and config saved to: {model_dir}")
+    return model_dir
+
+def load_config(name: str) -> cfg.ExperimentConfig:
+    """Fetch the model's DNA so we can build its specific environment."""
+    config_path = cfg.MODELS_DIR / name / "config.json"
+    if not config_path.exists():
+        print(f"\n[!] ERROR: Missing config file at {config_path}")
+        sys.exit(1)
+        
+    return cfg.ExperimentConfig.load(config_path)
+
+def load_model(name: str, env, config: cfg.ExperimentConfig) -> PPO:
+    """Load the AI's brain into the fully prepared environment."""
+    best_path = cfg.MODELS_DIR / name / "best_model.zip"
+    model_path = cfg.MODELS_DIR / name / "model.zip"
+
+    if model_path.exists():
+        return PPO.load(model_path, env=env, **config.hyperparams)
+    elif best_path.exists():
+        return PPO.load(best_path, env=env, **config.hyperparams)
+    else:
+        print(f"\n[!] ERROR: Missing model weights at {model_path}")
+        sys.exit(1)
+
+def policy_for(space) -> str:
+    if isinstance(space, gym.spaces.Dict):
+        return "MultiInputPolicy"
+    if len(space.shape) == 3:
+        return "CnnPolicy"
+    return "MlpPolicy"
+
+def get_available_models():
+    """
+    Returns a list of all pre-trained models.
+    """
+    return [
+        folder.name + (" (ONGOING)" if not (folder / "model.zip").exists() else "")
+        for folder in cfg.MODELS_DIR.iterdir()
+        if folder.is_dir()
+        and ((folder / "model.zip").exists() or (folder / "best_model.zip").exists())
+        and (folder / "config.json").exists()
+    ]
+
+def choose_model() -> str:
+    models = get_available_models()
+    if len(models) == 0:
+        print("[WARNING] No models found on disk.")
+        sys.exit(0)
+
+    return questionary.select(
+        "Choose a model",
+        choices=models
+    ).ask().split(" ")[0]
