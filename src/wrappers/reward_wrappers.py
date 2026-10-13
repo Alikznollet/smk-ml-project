@@ -41,6 +41,7 @@ class CheckpointProgressRewardWrapper(gym.RewardWrapper):
 			reward -= 0.05
 		return obs, reward, terminated, truncated, info
 
+# TODO: Maybe look into making a new reward but with slightly more accurate values, (and less drastic ones.)
 class MarioKartRewardWrapperV1(gym.RewardWrapper):
 	"""V1 Reward Function"""
 	def __init__(self, env):

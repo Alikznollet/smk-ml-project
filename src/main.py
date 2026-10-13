@@ -13,6 +13,8 @@ import time
 import multiprocessing
 from enum import Enum
 
+# TODO: Add a way for ourselves to play the game.
+
 # Project specific imports
 from src.config import config as cfg
 
