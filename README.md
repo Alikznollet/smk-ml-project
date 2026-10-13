@@ -25,7 +25,21 @@ After obtaining the rom, you will need to put it in the ***data/SuperMarioKart-S
 **4. Run the Project**  
 Make sure to always run your scripts through the uv virtual environment so it can locate the installed packages:
 ```bash
-uv run python src/smk_ml_project/test_live.py
+uv run start
 ```
 
-//TODO add here as project gets better and more defined archi
+### Training Rules
+
+1. Whenever a Wrapper is used by a model you care about, you are to no longer change the code or class name of that wrapper. If you want to modify and iterate on it, make another class!
+
+### Important RAM States.
+
+#### "surface"
+
+64 = Road,
+84 = Offroad
+128 = Wall
+
+// TODO: Look for a lot more handy ram states
+
+RAM VALUES: https://datacrystal.tcrf.net/wiki/Super_Mario_Kart/RAM_map
