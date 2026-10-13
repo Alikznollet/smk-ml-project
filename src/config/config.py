@@ -34,10 +34,25 @@ def get_and_select_wrapper(wrappers_script, wrapper_type: type[gym.Wrapper]) -> 
 		choices=menu_choices
 	).ask()
 
+def choose_state() :
+		data_dir = (BASE_DIR.parent / "data").resolve()
+		stable_retro.data.Integrations.add_custom_path(str(data_dir))
+		states = stable_retro.data.list_states(
+			"SuperMarioKart-Snes",
+			inttype=stable_retro.data.Integrations.CUSTOM,
+		)
+		print(states)
+
+		chosen_state = questionary.select(
+				"Choose a starting state.",
+				choices=states
+		).ask()
+		return chosen_state
+
 HYPERPARAM_PRESETS = {
 	"Default (SB3)": {},
 	"Stable pixels": dict(learning_rate=1e-4, n_steps=2048, batch_size=256,
-						  n_epochs=4, target_kl=0.03, ent_coef=0.01),
+							n_epochs=4, target_kl=0.03, ent_coef=0.01),
 	"Fast / noisy": dict(learning_rate=3e-4, n_steps=1024, batch_size=128,
 						 n_epochs=10, ent_coef=0.0),
 }
@@ -59,7 +74,10 @@ class ExperimentConfig:
 	def get_reward(self) -> type:
 		return str_to_class(self.reward_history[-1]["reward"])
 
-	def set_reward(self) -> None:
+	def get_state(self):
+		return self.reward_history[-1]["state"]
+
+	def set_reward_and_state(self) -> None:
 		# Prints the previous rewards.
 		if len(self.reward_history) > 0:
 			print() # Some breathing room.
@@ -77,8 +95,10 @@ class ExperimentConfig:
 			print() # Adds some breathng room.
 
 		reward = get_and_select_wrapper(rewards, gym.RewardWrapper)
+		state = choose_state()
 		self.reward_history.append({
 			"reward": reward,
+			"state": state,
 			"steps": 0
 		})
 
@@ -103,6 +123,7 @@ class ExperimentConfig:
 		env = stable_retro.make(
 			game="SuperMarioKart-Snes",
 			inttype=stable_retro.data.Integrations.CUSTOM,
+			state=self.get_state(),
 			render_mode=render_mode,
 		)
 

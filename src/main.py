@@ -12,6 +12,8 @@ import gymnasium as gym
 import time
 import multiprocessing
 from enum import Enum
+from pathlib import Path
+import gzip
 
 # TODO: Add a way for ourselves to play the game.
 
@@ -21,6 +23,7 @@ from src.config import config as cfg
 class ProcessType(str, Enum):
     TRAIN = "TRAIN"
     EVALUATE = "EVALUATE"
+    PLAY = "PLAY"
     EXIT = "EXIT"
 
 def build_vectorized_env(config: cfg.ExperimentConfig, num_envs=1, render_mode=None):
@@ -132,6 +135,7 @@ def main():
         choices=[
             questionary.Choice(title="Train", value=ProcessType.TRAIN),
             questionary.Choice(title="Evaluate", value=ProcessType.EVALUATE),
+            questionary.Choice(title="Play", value=ProcessType.PLAY),
             questionary.Choice(title="Exit", value=ProcessType.EXIT)
         ]
     ).ask()
@@ -165,7 +169,7 @@ def main():
             model: PPO
             if new:
                 config = cfg.ExperimentConfig.build()
-                config.set_reward()
+                config.set_reward_and_state()
                 env = build_vectorized_env(config=config, num_envs=num_envs)
 
                 model_name = (questionary.text(
@@ -176,7 +180,7 @@ def main():
                 # Otherwise we grab the model name.
                 model_name = choose_model()
                 config = load_config(model_name)
-                config.set_reward()
+                config.set_reward_and_state()
                 env = build_vectorized_env(config=config, num_envs=num_envs)
                 model = load_model(model_name, env, config)
 
@@ -203,6 +207,98 @@ def main():
 
             evaluate_model(model_name, model, env)
 
+        case ProcessType.PLAY:
+            play_manual()
+
+def play_manual():
+    data_dir = (cfg.BASE_DIR.parent / "data").resolve()
+    stable_retro.data.Integrations.add_custom_path(str(data_dir))
+    
+    # We will add Observation and Action Wrappers here later!
+    env = stable_retro.make(
+        game="SuperMarioKart-Snes",
+        inttype=stable_retro.data.Integrations.CUSTOM,
+        state=stable_retro.State.NONE,
+        render_mode="rgb_array",
+    )
+
+    print(f"BUTTON MAP: {env.buttons}")
+
+    obs, info = env.reset()
+
+    # Initialize pygame
+    pygame.init()
+    screen = pygame.display.set_mode((obs.shape[1] * 2, obs.shape[0] * 2))
+    pygame.display.set_caption("Manual Debug Mode")
+    clock = pygame.time.Clock()
+
+    running = True
+    while running:
+        action = np.zeros(12, dtype=np.int8)
+        keys = pygame.key.get_pressed()
+
+        if keys[pygame.K_w]: action[0] = 1       # 'Z' key -> B button (Gas)
+        if keys[pygame.K_x]: action[1] = 1       # 'X' key -> Y button (Brake)
+        if keys[pygame.K_UP]: action[4] = 1      # Up Arrow
+        if keys[pygame.K_DOWN]: action[5] = 1    # Down Arrow
+        if keys[pygame.K_LEFT]: action[6] = 1    # Left Arrow
+        if keys[pygame.K_RIGHT]: action[7] = 1   # Right Arrow
+        if keys[pygame.K_SPACE]: action[11] = 1  # Spacebar -> R button (Hop/Drift)
+        if keys[pygame.K_RETURN]: action[3] = 1  # Enter -> Start (To skip menus)
+
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                running = False
+            elif event.type == pygame.KEYDOWN:
+                if event.key == pygame.K_s:
+                    state_data = env.em.get_state()
+
+                    file_name = (questionary.text(
+                        "Enter a name for the new state (e.g. BowsersCastle1):",
+                    ).ask()).strip()
+                    if not file_name.endswith(".state"):
+                        file_name += ".state"
+
+                    # Check whether the state already exists.
+                    file_path: Path = cfg.BASE_DIR.parent / "data" / "SuperMarioKart-Snes" / file_name
+                    override: bool = True
+                    if file_path.exists():
+                        override = questionary.select("Do you want to override the existing state?", 
+                            choices=[
+                                questionary.Choice(title="Yes", value=True),
+                                questionary.Choice(title="No", value=False)
+                            ]
+                        ).ask()
+
+                    if override:
+                        # Save the state
+                        with gzip.open(file_path, "wb") as f:
+                            f.write(state_data)
+                        print(f"[SUCCESS] Saved state to {file_path}!")
+
+        obs, reward, terminated, truncated, info = env.step(action)
+
+        # Render the game
+        surface = pygame.surfarray.make_surface(np.transpose(obs, (1, 0, 2)))
+        surface = pygame.transform.scale(surface, (obs.shape[1] * 2, obs.shape[0] * 2))
+        screen.blit(surface, (0, 0))
+        pygame.display.flip()
+
+        # Diagnostics
+        speed = info.get("kart1_speed", 0)
+        surface_val = info.get("surface", 0)
+        lap = info.get("lap", 0)
+        current_checkpoint = info.get("current_checkpoint", 0)
+        total_checkpoints = info.get("totalCheckpoints", 0)
+
+
+        print(f"Speed: {speed} | Surface: {surface_val} | Lap: {lap} | Checkpoint: {current_checkpoint} | Total Checkpoints: {total_checkpoints}", end="\r")
+
+        clock.tick(60)
+
+    env.close()
+    pygame.quit()
+        
 def train_model(model_name: str, model: PPO, config: cfg.ExperimentConfig, env, timesteps: int) -> None:
     # First of all write the current config.json
     config.save(cfg.MODELS_DIR / model_name / "config.json")
@@ -268,16 +364,6 @@ def evaluate_model(model_name: str, model: PPO, env) -> None:
             # The AI looks at the observation and predicts the best button to press
             ai_action, _states = model.predict(obs, deterministic=True)
             obs, rewards, dones, infos = env.step(ai_action)
-
-            info = infos[0] 
-            speed = info.get('kart1_speed', 0)
-            ckpt = info.get('current_checkpoint', 0)
-            lap = info.get('lap', 0)
-            rev = info.get('isTurnedAround', 0)
-            surf = info.get('surface', 0)
-            
-            # Use carriage return (\r) to overwrite the same line instead of spamming the console
-            print(f"Speed: {speed:4} | Ckpt: {ckpt:2} | Lap: {lap:2} | Reversed: {rev} | Surf: {surf:3}", end="\r")
 
             frame = env.render()
             if frame is not None:
