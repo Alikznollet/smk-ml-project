@@ -212,3 +212,13 @@ class MarioKartRewardWrapperV2(gym.RewardWrapper):
             self.frames_lazy = 0
             
         return obs, custom_reward, terminated, truncated, info
+
+class MarioKartRecordingWrapper(gym.Wrapper):
+    """A specialized wrapper used ONLY for generating human demonstrations. 
+    It intercepts all death conditions and forces the game to keep running smoothly."""
+    
+    def step(self, action):
+        obs, reward, terminated, truncated, info = self.env.step(action)
+        
+        # Override the signals so the Vector Environment NEVER auto-resets!
+        return obs, reward, False, False, info

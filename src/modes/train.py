@@ -47,8 +47,21 @@ def train_model(model_name: str, model: PPO, config: cfg.ExperimentConfig, env, 
             # 1 epoch = 1 full pass over your recorded data. 
             # 10 to 20 epochs is usually enough to lock in basic steering logic.
             print("[SYSTEM] Pre-training neural network (Supervised Learning)...")
-            bc_trainer.train(n_epochs=15)
+            bc_trainer.train(n_epochs=50)
             print("[SYSTEM] Pre-training complete. Handing control to RL for fine-tuning.")
+            print("[SYSTEM] Adjusting PPO hyperparameters to protect cloned data...")
+            
+            # 1. Lower the entropy coefficient so it doesn't twitch off the road
+            model.ent_coef = 0.001
+            config.hyperparams["ent_coef"] = 0.001  
+            
+            # 2. Overwrite SB3's internal Learning Rate Scheduler with a constant low value
+            new_lr = 3e-5
+            model.learning_rate = new_lr
+            config.hyperparams["learning_rate"] = new_lr 
+            
+            # This lambda function prevents SB3 from resetting the LR back to default!
+            model.lr_schedule = lambda progress_remaining: new_lr
 
     checkpoint_dir = cfg.MODELS_DIR / model_name / "checkpoints"
     checkpoint_callback = CheckpointCallback(

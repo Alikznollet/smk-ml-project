@@ -5,7 +5,8 @@ from pathlib import Path
 import datetime
 import questionary
 import stable_retro
-import sys
+import gymnasium as gym
+
 from src.utils import utils
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -60,7 +61,7 @@ def record_demo():
         student_config.history[-1]["state"] = new_state
         print(f"[SYSTEM] State temporarily overridden to {new_state}.")
 
-    driver_choice = questionary.select(
+    driver_choice = questionary.select( 
         "\n[STEP 2] Who will be driving the kart?",
         choices=[
             "Human (Keyboard)", 
@@ -68,18 +69,34 @@ def record_demo():
         ]
     ).ask()
 
+    # --- THE ULTIMATE ANTI-RESET OVERRIDE ---
+    # Monkey-patch the config object to forcefully wrap whatever environment it outputs.
+    # This guarantees the Vectorizer NEVER sees a death signal, no matter what config.py does.
+    original_get_env = student_config.get_environment
+    
+    class ForceNoResetWrapper(gym.Wrapper):
+        """Intercepts all death conditions so the environment never auto-resets while recording."""
+        def step(self, action):
+            obs, reward, term, trunc, info = self.env.step(action)
+            return obs, reward, False, False, info
+
+    def unbreakable_get_env(*args, **kwargs):
+        env = original_get_env(*args, **kwargs)
+        return ForceNoResetWrapper(env)
+        
+    student_config.get_environment = unbreakable_get_env
+    # ---------------------------------------------
+
     # Build the environment
     print(f"\n[SYSTEM] Building environment based on {student_name}'s config.json...")
     env = utils.build_vectorized_env(student_config, num_envs=1, render_mode="rgb_array")
     
-    # --- NEW: AUTO-DETECT LEGAL ACTIONS ---
     # We ask the environment to give us the list of 12-dim arrays it currently allows.
     try:
         valid_actions = env.get_attr('_actions')[0]
     except AttributeError:
         print("[!] ERROR: Could not extract '_actions' from your wrapper. Make sure your Action Wrapper defines self._actions.")
         sys.exit(1)
-    # --------------------------------------
     
     driver_model = None
     driver_tag = "human"
@@ -142,30 +159,26 @@ def record_demo():
         if keys[pygame.K_ESCAPE]:
             break
 
-        # 3. Determine Action
+        # Determine Action
         if driver_model is not None:
             action, _ = driver_model.predict(obs, deterministic=True)
         else:
-            # --- NEW: THE AUTOMATED HUMAN SNAPPER ---
-            # Create a raw 12-button array based on what the human is pressing right now
+            # THE AUTOMATED HUMAN SNAPPER
             human_intent = np.zeros(12, dtype=np.int8)
             for key, btn_name in PYGAME_TO_SNES.items():
                 if keys[key]:
                     human_intent[SNES_BUTTONS.index(btn_name)] = 1
                     
-            # Find which of the AI's legal actions is closest to the human's intent
             best_match_idx = 0
             min_diff = float('inf')
             
             for idx, valid_action in enumerate(valid_actions):
-                # Calculate Hamming distance (how many buttons are different)
                 diff = np.sum(np.abs(valid_action - human_intent))
                 if diff < min_diff:
                     min_diff = diff
                     best_match_idx = idx
                     
             action = np.array([best_match_idx])
-            # ----------------------------------------
 
         next_obs, reward, done, infos = env.step(action)
 
@@ -185,7 +198,7 @@ def record_demo():
 
         obs = next_obs
 
-        # 7. Render full-color video for the user
+        # Render full-color video for the user
         frame = env.render() 
         surf = pygame.surfarray.make_surface(np.transpose(frame, (1, 0, 2)))
         
@@ -202,9 +215,9 @@ def record_demo():
     env.close()
     pygame.quit()
 
-    # 8. Save to disk
+    # Save to disk
     if len(actions) > 0:
-        driver_tag = "human" if "Human" in driver_choice else "expert_ai"
+        driver_tag = "human" if "Human" in driver_choice else f"expert_{teacher_name}"
         filename = demo_dir / f"demo_{driver_tag}_{datetime.datetime.now().strftime('%H%M%S')}.npz"
 
         print(f"\n[SYSTEM] Compressing and saving {len(actions)} frames...")
