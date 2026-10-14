@@ -45,18 +45,25 @@ class RetroImageRamObservationWrapper(gym.ObservationWrapper):
 
     def __init__(self, env):
         super().__init__(env)
-        screen, ram = _probe(env)
+        _, ram = _probe(env)
         self.observation_space = spaces.Dict(
             {
-                "image": spaces.Box(0, 255, shape=screen.shape, dtype=np.uint8),
+                # Explicitly define the downscaled shape
+                "image": spaces.Box(0, 255, shape=(84, 84, 1), dtype=np.uint8),
                 "ram": spaces.Box(0, 255, shape=ram.shape, dtype=np.uint8),
             }
         )
 
     def observation(self, obs):
         retro_env = self.env.unwrapped
+        
+        # 1. Grab raw screen and apply the conversion
+        raw_screen = retro_env.get_screen()
+        gray = cv2.cvtColor(raw_screen, cv2.COLOR_RGB2GRAY)
+        small_image = cv2.resize(gray, (84, 84), interpolation=cv2.INTER_AREA)
+        
         return {
-            "image": np.asarray(retro_env.get_screen(), dtype=np.uint8),
+            "image": small_image[:, :, None], # Add channel dimension for CnnPolicy
             "ram": np.asarray(retro_env.get_ram(), dtype=np.uint8),
         }
 

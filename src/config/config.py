@@ -87,6 +87,8 @@ class ExperimentConfig:
 
 			table.add_column("Reward Wrapper", style="cyan")
 			table.add_column("Steps Trained", justify="right", style="green")
+			table.add_column("State", style="yellow")
+			table.add_column("Steps Trained", justify="right", style="green")
 
 			for history in self.history:
 				wrapper_name = history["reward"].split('.')[-1]
@@ -94,6 +96,19 @@ class ExperimentConfig:
 
 			console.print(table)
 			print() # Adds some breathng room.
+
+			# Ask the user if they want to keep going, or start a new phase
+			choice = questionary.select(
+				"How would you like to proceed?",
+				choices=[
+					"Continue current phase (Keep existing state & reward)",
+					"Start new curriculum phase (Change state/reward)"
+				]
+			).ask()
+
+			# If they just want to resume, exit the function early!
+			if "Continue" in choice:
+				return
 
 		reward = get_and_select_wrapper(rewards, gym.RewardWrapper)
 		state = choose_state()

@@ -128,3 +128,87 @@ class MarioKartRewardWrapperV1(gym.RewardWrapper):
 			self.frames_off_road = 0
 			
 		return obs, custom_reward, terminated, truncated, info
+
+class MarioKartRewardWrapperV2(gym.RewardWrapper):
+    """V2: Time penalty + Sparse Checkpoints (Fixes circle driving)"""
+    def __init__(self, env):
+        super().__init__(env)
+        self.highest_checkpoint_reached = None
+        self.current_lap = 0
+        self.total_frames = 0
+        self.frames_off_road = 0
+        self.frames_lazy = 0
+
+    def step(self, action):
+        obs, reward, terminated, truncated, info = self.env.step(action)
+        self.total_frames += 1
+        
+        checkpoint = info.get('current_checkpoint', 0)
+        lap = info.get('lap', 0)
+        is_reversed = info.get('isTurnedAround', 0)
+        speed = info.get('kart1_speed', 0)
+        surface = info.get('surface', 64)
+        
+        absolute_progress = (lap * 12) + checkpoint
+        custom_reward = 0.0
+
+        if self.highest_checkpoint_reached is None:
+            self.highest_checkpoint_reached = absolute_progress
+            
+        # 1. THE TIME PENALTY (The Circle Fix)
+        # Bleed a tiny amount of reward every frame. 
+        # The ONLY way to get positive points now is moving forward.
+        custom_reward -= 0.01  
+            
+        # 2. THE CHECKPOINT REWARD
+        if absolute_progress > self.highest_checkpoint_reached:
+            self.highest_checkpoint_reached = absolute_progress
+            custom_reward += 2.0  
+            
+        # 3. WRONG WAY CHECK
+        if is_reversed > 0:
+            truncated = True
+            custom_reward -= 5.0  
+            
+        # 4. THE SURFACE CHECK
+        if surface == 128:
+            # Hit a wall: Death, but scaled down so it doesn't destroy the value network
+            truncated = True
+            custom_reward -= 5.0
+            
+        elif surface == 84:
+            # Sand/Dirt: Start death timer, plus extra bleed penalty
+            self.frames_off_road += 1
+            custom_reward -= 0.05 
+        else:
+            self.frames_off_road = 0
+            
+        if self.frames_off_road > 15:
+            truncated = True
+            custom_reward -= 5.0
+
+        # 5. LAZY TIMER
+        # Give it 300 frames (5 seconds) to let Lakitu finish the starting countdown.
+        if self.total_frames > 300:
+            if speed < 10:
+                self.frames_lazy += 1
+            else:
+                self.frames_lazy = 0
+                
+            if self.frames_lazy > 120:
+                truncated = True
+                custom_reward -= 5.0 
+            
+        # 6. TIME LIMIT CHECK
+        if self.total_frames > 7200:
+            truncated = True
+
+        # Reset all trackers
+        if terminated or truncated:
+            self.highest_checkpoint_reached = None 
+            self.current_lap = 0
+            self.total_frames = 0
+            self.frames_off_road = 0
+            self.frames_lazy = 0
+            
+        return obs, custom_reward, terminated, truncated, info

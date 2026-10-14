@@ -1,12 +1,54 @@
+import questionary
 from stable_baselines3 import PPO
 from stable_baselines3.common.callbacks import CheckpointCallback, EvalCallback
-
+from imitation.data.types import Transitions, DictObs
+import numpy as np
+from imitation.algorithms import bc
 from src.config import config as cfg
 from src.utils import utils
 
 def train_model(model_name: str, model: PPO, config: cfg.ExperimentConfig, env, timesteps: int) -> None:
     # First of all write the current config.json
     config.save(cfg.MODELS_DIR / model_name / "config.json")
+
+    demo_dir = cfg.BASE_DIR.parent / "demonstrations"
+    demos = list(demo_dir.glob("*.npz")) if demo_dir.exists() else []
+    
+    if len(demos) > 0:
+        use_bc = questionary.confirm("Found human demonstrations! Do you want to pre-train the agent with them?").ask()
+        
+        if use_bc:
+            demo_file = questionary.select(
+                "Which demonstration dataset?", 
+                choices=[d.name for d in demos]
+            ).ask()
+            
+            print(f"[SYSTEM] Loading expert data from {demo_file}...")
+            data = np.load(demo_dir / demo_file)
+            
+            # Reconstruct the Dict observation space for the Imitation library
+            transitions = Transitions(
+                obs=DictObs({"image": data["obs_images"], "ram": data["obs_rams"]}),
+                acts=data["acts"],
+                infos=np.array([{} for _ in range(len(data["acts"]))]), 
+                next_obs=DictObs({"image": data["next_images"], "ram": data["next_rams"]}),
+                dones=data["dones"]
+            )
+            
+            print("[SYSTEM] Injecting PPO brain into Behavioral Cloning Engine...")
+            bc_trainer = bc.BC(
+                observation_space=env.observation_space,
+                action_space=env.action_space,
+                demonstrations=transitions,
+                policy=model.policy,
+                rng=np.random.default_rng(),
+            )
+            
+            # 1 epoch = 1 full pass over your recorded data. 
+            # 10 to 20 epochs is usually enough to lock in basic steering logic.
+            print("[SYSTEM] Pre-training neural network (Supervised Learning)...")
+            bc_trainer.train(n_epochs=15)
+            print("[SYSTEM] Pre-training complete. Handing control to RL for fine-tuning.")
 
     checkpoint_dir = cfg.MODELS_DIR / model_name / "checkpoints"
     checkpoint_callback = CheckpointCallback(

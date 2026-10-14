@@ -45,8 +45,9 @@ def main():
             ).ask() # We do it this way as to not have to leave the arrow keys.
 
             # We'll ask the user how many cores to use.
-            max_cores = multiprocessing.cpu_count()
-            recommended = max(1, max_cores - 2) # Leave at least 2 cores alive.
+            # use at most 8 cores as RAM balloons too much otherwise.
+            max_cores = min(8, multiprocessing.cpu_count() - 2)
+            recommended = max(1, max_cores)
 
             num_envs = int(questionary.text(
                 f"How many parallel environments? (Max: {max_cores}, Recommended: {recommended})",

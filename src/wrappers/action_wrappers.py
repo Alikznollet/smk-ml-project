@@ -75,3 +75,43 @@ class SuperMarioKartActionWrapperV1(gym.ActionWrapper):
 
     def action(self, action_idx):
         return self._actions[action_idx]
+
+class SMKTimeTrialActionWrapperV1(gym.ActionWrapper):
+    """
+    Optimized Action Wrapper specifically for SNES Mario Kart Time Trials.
+    Uses a Tuple for strict immutability and O(1) reference lookups.
+    """
+    BUTTONS = ["B", "Y", "SELECT", "START", "UP", "DOWN", "LEFT", "RIGHT", "A", "X", "L", "R"]
+
+    def __init__(self, env):
+        super().__init__(env)
+        self.btn_idx = {btn: i for i, btn in enumerate(self.BUTTONS)}
+        
+        # Converted to a tuple for immutability
+        self._actions = tuple(self._create_time_trial_actions())
+        
+        self.action_space = gym.spaces.Discrete(len(self._actions))
+
+    def _create_action(self, *pressed_buttons):
+        action = np.zeros(12, dtype=np.int8)
+        for btn in pressed_buttons:
+            if btn in self.btn_idx:
+                action[self.btn_idx[btn]] = 1
+                
+        action[self.btn_idx["B"]] = 1 # Always accelerate
+        return action
+
+    def _create_time_trial_actions(self):
+        # Yielding or returning a list here is fine, the __init__ converts it to a tuple
+        return [
+            self._create_action(),                        
+            self._create_action("LEFT"),                  
+            self._create_action("RIGHT"),                 
+            self._create_action("R", "LEFT"),             
+            self._create_action("R", "RIGHT"),            
+            self._create_action("R"),                     
+        ]
+
+    def action(self, action_idx):
+        # O(1) tuple lookup returning a reference to the existing np array
+        return self._actions[action_idx]
