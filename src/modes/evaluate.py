@@ -1,65 +1,49 @@
-import pygame
 import time
-import numpy as np
 from stable_baselines3 import PPO
+from src.rendering.dashboard import TelemetryDashboard, get_dashboard
+from src.rendering.widgets import Dock, GameScreenWidget
 
 def evaluate_model(model_name: str, model: PPO, env) -> None:
     try:
         print(f"[EVAL] Loading {model_name} for evaluation...")
-        obs = env.reset()
+        obs, info = env.reset()
+        h, w, _ = obs.shape
 
-        # Initialize pygame
-        pygame.init()
-        screen = pygame.display.set_mode((768, 672))
-        pygame.display.set_caption(f"Evaluating: {model_name}")
-        
-        # Target FPS settings
+        # Create dashboard
+        dashboard = get_dashboard(h, w)
+
         target_fps = 60
         frame_time = 1.0 / target_fps
         
-        while True:
-            # Start the stopwatch for this frame
+        while dashboard.is_running():
             start_time = time.perf_counter() 
             
             # The AI looks at the observation and predicts the best button to press
             ai_action, _states = model.predict(obs, deterministic=True)
             obs, rewards, dones, infos = env.step(ai_action)
 
-            frame = env.render()
-            if frame is not None:
-                # Pygame expects the array rotated to (Width, Height, Channels)
-                rotated_frame = np.transpose(frame, (1, 0, 2))
-                surface = pygame.surfarray.make_surface(rotated_frame)
-                
-                # Scale the image and draw it to the screen
-                scaled_surface = pygame.transform.scale(surface, (768, 672))
-                screen.blit(scaled_surface, (0, 0))
-                pygame.display.flip()
-                
-                # Prevent the window from freezing in the OS
-                pygame.event.pump()
+            current_obs = obs[0] if obs.ndim == 4 else obs
+            current_action = ai_action[0] if ai_action.ndim > 1 else ai_action
 
-                # Check for any window events.
-                for event in pygame.event.get():
-                    if event.type == pygame.QUIT:
-                        env.close()
-                        pygame.quit()
-                        return
-            
-            elapsed = time.perf_counter() - start_time
-            time_to_sleep = frame_time - elapsed
-            
-            # Sleep just enough to lock it to 30 FPS
-            if time_to_sleep > 0:
-                time.sleep(time_to_sleep)
+            dashboard.update(
+                obs=current_obs,
+                action=current_action,
+                info=infos[0],
+                reward=float(rewards[0])
+            )
             
             if dones[0]:
                 print("Episode finished. Resetting...")
                 # Without break here the game will go until closed.
 
+            elapsed = time.perf_counter() - start_time
+            time_to_sleep = frame_time - elapsed
+            if time_to_sleep > 0:
+                time.sleep(time_to_sleep)
+
     except KeyboardInterrupt:
         print("\n[SYSTEM] Run interrupted by user. Cleaning up...")
     finally:
         env.close()
-        pygame.quit()
+        dashboard.close()
         print("[SYSTEM] Environment closed.")

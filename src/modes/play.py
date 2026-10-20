@@ -1,126 +1,107 @@
-import stable_retro
-import pygame
-import numpy as np
-import questionary
+import time
 import gzip
 from pathlib import Path
+import questionary
+import dearpygui.dearpygui as dpg
+import stable_retro
+import numpy as np
 
-from src.config import config as cfg
+# Assuming you imported the DPG Dashboard and Widgets from the previous step
+from src.rendering.dashboard import get_dashboard
+import src.config.config as cfg
 
-NUM_BUTTONS = 12
-BUTTON_INDEX = {
-    "B": 0, "Y": 1, "SELECT": 2, "START": 3,
-    "UP": 4, "DOWN": 5, "LEFT": 6, "RIGHT": 7,
-    "A": 8, "X": 9, "L": 10, "R": 11,
-}
+def get_dpg_action(num_players: int = 1):
+	"""Replaces pygame.key.get_pressed() to build your action array using DPG."""
+	action = np.zeros(12, dtype=np.int8)
+	# Action map: [B, Y, Select, Start, Up, Down, Left, Right, A, X, L, R]
+	
+	# Example Keyboard Mapping (Adjust to your liking)
+	if dpg.is_key_down(dpg.mvKey_Z):     action[0] = 1   # B (Gas)
+	if dpg.is_key_down(dpg.mvKey_X):     action[1] = 1   # Y (Brake)
+	if dpg.is_key_down(dpg.mvKey_Up):    action[4] = 1   # D-Pad Up
+	if dpg.is_key_down(dpg.mvKey_Down):  action[5] = 1   # D-Pad Down
+	if dpg.is_key_down(dpg.mvKey_Left):  action[6] = 1   # D-Pad Left
+	if dpg.is_key_down(dpg.mvKey_Right): action[7] = 1   # D-Pad Right
+	if dpg.is_key_down(dpg.mvKey_C):     action[11] = 1  # R (Hop)
+	
+	# If using 2 players, you would expand this array to size 24 and map more keys
+	return action
 
-# One keymap per player. SNES button name -> pygame key.
-KEYMAPS = [
-    {   # Player 1: arrows + right-hand keys
-        "UP": pygame.K_w, "DOWN": pygame.K_s,
-        "LEFT": pygame.K_a, "RIGHT": pygame.K_d,
-        "B": pygame.K_c,        # Gas
-        "Y": pygame.K_x,        # Brake
-        "A": pygame.K_e,        # Use item
-        "R": pygame.K_v,        # Hop / drift
-        "START": pygame.K_RETURN,
-    },
-    {   # Player 2: WASD + left-hand keys
-        "UP": pygame.K_i, "DOWN": pygame.K_k,
-        "LEFT": pygame.K_j, "RIGHT": pygame.K_l,
-        "B": pygame.K_PERIOD,        # Gas
-        "Y": pygame.K_COMMA,        # Brake
-        "A": pygame.K_o,        # Use item
-        "R": pygame.K_t,        # Hop / drift
-        "START": pygame.K_q,
-    },
-]
+def play_manual(num_players: int = 1):
+	data_dir = (cfg.BASE_DIR.parent / "data").resolve()
+	stable_retro.data.Integrations.add_custom_path(str(data_dir))
 
-SAVE_STATE_KEY = pygame.K_F5  # moved off 'S' since WASD now belongs to player 2
+	env = stable_retro.make(
+		game="SuperMarioKart-Snes",
+		inttype=stable_retro.data.Integrations.CUSTOM,
+		state=stable_retro.State.NONE,
+		render_mode="rgb_array",
+		players=num_players,
+	)
 
+	obs, info = env.reset()
+	h, w, _ = obs.shape
 
-def build_action(keys, num_players: int) -> np.ndarray:
-    action = np.zeros(NUM_BUTTONS * num_players, dtype=np.int8)
-    for player in range(num_players):
-        offset = player * NUM_BUTTONS
-        for button, key in KEYMAPS[player].items():
-            if keys[key]:
-                action[offset + BUTTON_INDEX[button]] = 1
-    return action
+	# 1. Initialize DPG Dashboard
+	dashboard = get_dashboard(h, w)
 
+	# Target FPS constraints
+	target_fps = 60
+	frame_time = 1.0 / target_fps
 
-def play_manual(num_players: int = 2):
-    data_dir = (cfg.BASE_DIR.parent / "data").resolve()
-    stable_retro.data.Integrations.add_custom_path(str(data_dir))
+	# 2. Main Game Loop
+	while dashboard.is_running():
+		start_time = time.perf_counter()
 
-    env = stable_retro.make(
-        game="SuperMarioKart-Snes",
-        inttype=stable_retro.data.Integrations.CUSTOM,
-        state=stable_retro.State.NONE,
-        render_mode="rgb_array",
-        players=num_players,
-    )
+		# Build action array from DPG key states
+		action = get_dpg_action(num_players)
 
-    obs, info = env.reset()
+		# 3. Handle Save State Event (Replaces pygame.KEYDOWN)
+		if dpg.is_key_pressed(dpg.mvKey_S):
+			state_data = env.em.get_state()
 
-    pygame.init()
-    screen = pygame.display.set_mode((obs.shape[1] * 2, obs.shape[0] * 2), pygame.RESIZABLE)
-    pygame.display.set_caption("Manual Debug Mode")
-    clock = pygame.time.Clock()
+			# Note: questionary will momentarily freeze the DPG window until you answer in the terminal.
+			# This is completely fine for a one-off save prompt!
+			file_name = (questionary.text(
+				"Enter a name for the new state (e.g. BowsersCastle1):"
+			).ask()).strip()
+			
+			if not file_name.endswith(".state"):
+				file_name += ".state"
 
-    running = True
-    while running:
-        action = build_action(pygame.key.get_pressed(), num_players)
+			file_path: Path = cfg.BASE_DIR.parent / "data" / "SuperMarioKart-Snes" / file_name
+			override = True
+			
+			if file_path.exists():
+				override = questionary.select(
+					"Do you want to override the existing state?",
+					choices=[
+						questionary.Choice(title="Yes", value=True),
+						questionary.Choice(title="No", value=False),
+					],
+				).ask()
 
-        for event in pygame.event.get():
-            if event.type == pygame.QUIT:
-                running = False
-            elif event.type == pygame.KEYDOWN and event.key == SAVE_STATE_KEY:
-                state_data = env.em.get_state()
+			if override:
+				# Ensure directory exists just in case
+				file_path.parent.mkdir(parents=True, exist_ok=True)
+				with gzip.open(file_path, "wb") as f:
+					f.write(state_data)
+				print(f"\n[SUCCESS] Saved state to {file_path}!")
 
-                file_name = (questionary.text(
-                    "Enter a name for the new state (e.g. BowsersCastle1):",
-                ).ask()).strip()
-                if not file_name.endswith(".state"):
-                    file_name += ".state"
+		# 4. Step the Environment
+		obs, reward, terminated, truncated, info = env.step(action)
+		if terminated or truncated:
+			obs, info = env.reset()
 
-                file_path: Path = cfg.BASE_DIR.parent / "data" / "SuperMarioKart-Snes" / file_name
-                override = True
-                if file_path.exists():
-                    override = questionary.select(
-                        "Do you want to override the existing state?",
-                        choices=[
-                            questionary.Choice(title="Yes", value=True),
-                            questionary.Choice(title="No", value=False),
-                        ],
-                    ).ask()
+		# 5. Push telemetry and render the UI (Replaces surfarray & blit)
+		dashboard.update(obs, action, info, reward=0)
 
-                if override:
-                    with gzip.open(file_path, "wb") as f:
-                        f.write(state_data)
-                    print(f"[SUCCESS] Saved state to {file_path}!")
+		# 6. FPS Limiter (Replaces pygame.time.Clock.tick)
+		elapsed = time.perf_counter() - start_time
+		time_to_sleep = frame_time - elapsed
+		if time_to_sleep > 0:
+			time.sleep(time_to_sleep)
 
-        obs, reward, terminated, truncated, info = env.step(action)
-
-        surface = pygame.surfarray.make_surface(np.transpose(obs, (1, 0, 2)))
-
-        win_w, win_h = screen.get_size()
-        scale = min(win_w / obs.shape[1], win_h / obs.shape[0])
-        new_w, new_h = int(obs.shape[1] * scale), int(obs.shape[0] * scale)
-
-        surface = pygame.transform.scale(surface, (new_w, new_h))
-        screen.fill((0, 0, 0))
-        screen.blit(surface, ((win_w - new_w) // 2, (win_h - new_h) // 2))
-        pygame.display.flip()
-
-        speed = info.get("kart1_speed", 0)
-        surface_val = info.get("surface", 0)
-        lap = info.get("lap", 0)
-        current_checkpoint = info.get("current_checkpoint", 0)
-        total_checkpoints = info.get("totalCheckpoints", 0)
-        print(f"Speed: {speed} | Surface: {surface_val} | Lap: {lap} | Checkpoint: {current_checkpoint} | Total Checkpoints: {total_checkpoints}", end="\r")
-
-        clock.tick(60)
-
-    env.close()
-    pygame.quit()
+	# Cleanup
+	dashboard.close()
+	env.close()
