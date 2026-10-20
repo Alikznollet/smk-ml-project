@@ -2,6 +2,7 @@ import time
 import numpy as np
 from stable_baselines3 import PPO
 from src.rendering.dashboard import TelemetryDashboard, get_dashboard
+import torch
 
 def to_display_frame(obs: np.ndarray) -> np.ndarray:
     """Robustly converts ANY SB3 observation (stacked, transposed, etc.) to a clean (H, W, 3) RGB image."""
@@ -52,6 +53,19 @@ def evaluate_model(model_name: str, model: PPO, env) -> None:
         while dashboard.is_running():
             start_time = time.perf_counter()
 
+            # Extract AI state.
+            with torch.no_grad():
+                # Convert the SB3 observation into a PyTorch tensor
+                obs_tensor, _ = model.policy.obs_to_tensor(obs)
+                
+                # 1. Ask the Critic network for the V-Value (Anxiety/Confidence)
+                critic_value = model.policy.predict_values(obs_tensor).item()
+                
+                # 2. Ask the Actor network for the probability distribution of actions
+                distribution = model.policy.get_distribution(obs_tensor)
+                # Extract the raw float probabilities (assumes Discrete action space)
+                action_probs = distribution.distribution.probs.cpu().numpy()[0]
+
             # Model prediction uses the original PyTorch-ordered obs (with all 12 channels)
             ai_action, _states = model.predict(obs, deterministic=True)
             obs, rewards, dones, infos = env.step(ai_action)
@@ -63,6 +77,11 @@ def evaluate_model(model_name: str, model: PPO, env) -> None:
             current_frame = to_display_frame(obs)
             current_info = infos[0] if isinstance(infos, (list, tuple, np.ndarray)) else infos
             current_reward = float(rewards[0]) if isinstance(rewards, (list, tuple, np.ndarray)) else float(rewards)
+
+            # Inject AI state.
+            current_info = current_info.copy()
+            current_info["critic_value"] = critic_value
+            current_info["action_probs"] = action_probs
 
             # Safe texture and telemetry update
             dashboard.update(

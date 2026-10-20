@@ -5,6 +5,10 @@ from src.rendering.widgets.game_screen_widget import GameScreenWidget
 from src.rendering.widgets.recorder_widget import RecorderWidget
 from src.rendering.widgets.speedometer_widget import SpeedometerWidget
 from src.rendering.widgets.controller_state_widget import ControllerStateWidget
+from src.rendering.widgets.critic_value_widget import CriticValueWidget
+from src.rendering.widgets.reward_plot_widget import RewardPlotWidget
+from src.rendering.widgets.action_probability_widget import ActionProbabilityWidget
+from src.rendering.widgets.ram_state_widget import RamStateWidget
 from src.rendering.dpg_widget import Dock, DPGWidget
 
 class TelemetryDashboard:
@@ -61,9 +65,14 @@ def get_dashboard(height: int, width: int) -> TelemetryDashboard:
 	dashboard = TelemetryDashboard(title="Mario Kart ML Evaluation")
 	
 	dashboard.register_widget(Dock.GAME, GameScreenWidget(frame_height=height, frame_width=width, scale=2))
+
 	dashboard.register_widget(Dock.TELEMETRY, RecorderWidget(frame_height=height, frame_width=width))
 	dashboard.register_widget(Dock.TELEMETRY, ControllerStateWidget())
-	dashboard.register_widget(Dock.TELEMETRY, SpeedometerWidget(expected_max_speed=1000))
+	dashboard.register_widget(Dock.TELEMETRY, SpeedometerWidget(1000))
+	dashboard.register_widget(Dock.TELEMETRY, ActionProbabilityWidget())
+	dashboard.register_widget(Dock.TELEMETRY, CriticValueWidget())
+	dashboard.register_widget(Dock.TELEMETRY, RewardPlotWidget())
+	dashboard.register_widget(Dock.TELEMETRY, RamStateWidget())
 	
 	dashboard.setup()
 
