@@ -18,6 +18,7 @@ dependencies = [
     "pygame>=2.5.0",
     "rich>=15.0.0",
     "tensorboard>=2.21.0",
+    "dearpygui>=2.3.1",
 ]
 
 [project.scripts]
