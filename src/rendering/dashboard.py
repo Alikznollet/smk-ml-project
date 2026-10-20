@@ -34,7 +34,6 @@ class TelemetryDashboard:
 
 		dpg.set_primary_window("PrimaryWindow", True)
 		dpg.show_viewport()
-		dpg.maximize_viewport()
 
 	def update(self, obs: np.ndarray, action: np.ndarray, info: dict, reward: float):
 		"""Broadcasts step updates to all registered widgets and renders the frame."""

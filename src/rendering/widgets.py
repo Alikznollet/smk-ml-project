@@ -2,7 +2,6 @@ import dearpygui.dearpygui as dpg
 import numpy as np
 from abc import ABC, abstractmethod
 from enum import Enum
-from collections import deque
 
 class Dock(Enum):
 	GAME = "col_game"
@@ -56,8 +55,9 @@ class GameScreenWidget(DPGWidget):
 		# --- DYNAMIC AUTO-SCALING ---
 		# 1. Ask DPG how big the window currently is
 		# We subtract a few pixels to account for the window's borders and title bar
-		avail_w = dpg.get_item_width(self.parent_tag) - 16  
-		avail_h = dpg.get_item_height(self.parent_tag) - 36 
+		rect_size = dpg.get_item_rect_size(self.parent_tag)
+		avail_w = rect_size[0]
+		avail_h = rect_size[1]
 
 		if avail_w > 0 and avail_h > 0:
 			# 2. Calculate the absolute largest scale we can use without distorting Mario
@@ -70,60 +70,44 @@ class GameScreenWidget(DPGWidget):
 			dpg.configure_item(self.image_tag, width=new_w, height=new_h)
 
 class SpeedometerWidget(DPGWidget):
-    def __init__(self, expected_max_speed: float = 1200.0, history_len: int = 150):
-        # We track max speed to normalize the progress bar gauge (0.0 to 1.0)
-        self.max_speed = expected_max_speed
-        self.history = deque([0.0] * history_len, maxlen=history_len)
-        
-        # Unique DPG tags based on instance ID to prevent collisions
-        self.txt_tag = f"spd_txt_{id(self)}"
-        self.bar_tag = f"spd_bar_{id(self)}"
-        self.plot_tag = f"spd_plot_{id(self)}"
+	def __init__(self, expected_max_speed: float = 1200.0, history_len: int = 150):
+		# We track max speed to normalize the progress bar gauge (0.0 to 1.0)
+		self.max_speed = expected_max_speed
+		
+		# Unique DPG tags based on instance ID to prevent collisions
+		self.txt_tag = f"spd_txt_{id(self)}"
+		self.bar_tag = f"spd_bar_{id(self)}"
+		self.plot_tag = f"spd_plot_{id(self)}"
 
-    def build(self, parent_tag: str):
-        with dpg.group(parent=parent_tag):
-            dpg.add_text("SPEEDOMETER", color=(50, 250, 150))
-            dpg.add_separator()
-            
-            # 1. Digital Readout
-            dpg.add_text("Current Speed: 0", tag=self.txt_tag)
-            
-            dpg.add_spacer(height=5)
-            
-            # 2. Instant RPM/Throttle Gauge (Fills up as kart accelerates)
-            # width=-1 forces it to span the entire width of its parent window
-            dpg.add_progress_bar(
-                tag=self.bar_tag, 
-                default_value=0.0, 
-                width=-1, 
-                height=20,
-                overlay="Acceleration"
-            )
-            
-            dpg.add_spacer(height=10)
-            
-            # 3. Rolling Time-Series Plot (Visualizes momentum loss on corners)
-            dpg.add_simple_plot(
-                label="Trajectory Momentum", 
-                tag=self.plot_tag, 
-                default_value=list(self.history), 
-                height=-1, 
-                width=-1 
-            )
-
-    def update(self, obs: np.ndarray, action: np.ndarray, info: dict, reward: float):
-        # Extract raw speed from RAM
-        speed = float(info.get('kart1_speed', 0))
-        
-        # 1. Update text
-        dpg.set_value(self.txt_tag, f"Current Speed: {int(speed)}")
-        
-        # 2. Update horizontal gauge
-        # Clamp the value between 0.0 and 1.0 so the bar doesn't break if speed spikes
-        normalized_speed = max(0.0, min(speed / self.max_speed, 1.0))
-        dpg.set_value(self.bar_tag, normalized_speed)
-        
-        # 3. Update rolling plot
-        self.history.append(speed)
-        dpg.set_value(self.plot_tag, list(self.history))
+	def build(self, parent_tag: str):
+		with dpg.group(parent=parent_tag):
+			dpg.add_text("SPEEDOMETER", color=(50, 250, 150))
+			dpg.add_separator()
+			
+			# 1. Digital Readout
+			dpg.add_text("Current Speed: 0", tag=self.txt_tag)
+			
+			dpg.add_spacer(height=5)
+			
+			# 2. Instant RPM/Throttle Gauge (Fills up as kart accelerates)
+			# width=-1 forces it to span the entire width of its parent window
+			dpg.add_progress_bar(
+				tag=self.bar_tag, 
+				default_value=0.0, 
+				width=-1, 
+				height=20,
+				overlay="Acceleration"
+			)
+			
+	def update(self, obs: np.ndarray, action: np.ndarray, info: dict, reward: float):
+		# Extract raw speed from RAM
+		speed = float(info.get('kart1_speed', 0))
+		
+		# 1. Update text
+		dpg.set_value(self.txt_tag, f"Current Speed: {int(speed)}")
+		
+		# 2. Update horizontal gauge
+		# Clamp the value between 0.0 and 1.0 so the bar doesn't break if speed spikes
+		normalized_speed = max(0.0, min(speed / self.max_speed, 1.0))
+		dpg.set_value(self.bar_tag, normalized_speed)
 
