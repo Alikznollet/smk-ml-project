@@ -20,12 +20,24 @@ def to_display_frame(obs: np.ndarray) -> np.ndarray:
         frame = np.stack([frame]*3, axis=-1)
     return np.ascontiguousarray(frame)
 
+def get_action_lookup(env):
+    """Retrieves the 12-dim action array list from SuperMarioKartActionWrapperV1."""
+    if hasattr(env, "get_attr"):
+        return env.get_attr("_actions")[0]
+    curr = env
+    while hasattr(curr, "env"):
+        if hasattr(curr, "_actions"):
+            return curr._actions
+        curr = curr.env
+    return getattr(curr, "_actions", None)
 
 def evaluate_model(model_name: str, model: PPO, env) -> None:
     dashboard = None
     try:
         print(f"[EVAL] Loading {model_name} for evaluation...")
         obs = env.reset()
+
+        action_map = get_action_lookup(env)
 
         # Extract real pixel dimensions using our bulletproof formatter
         display_frame = to_display_frame(obs)
@@ -44,18 +56,18 @@ def evaluate_model(model_name: str, model: PPO, env) -> None:
             ai_action, _states = model.predict(obs, deterministic=True)
             obs, rewards, dones, infos = env.step(ai_action)
 
+            discrete_id = int(ai_action[0] if isinstance(ai_action, np.ndarray) and ai_action.ndim > 0 else ai_action)
+            snes_action = action_map[discrete_id] if action_map is not None else np.zeros(12, dtype=np.int8)
+
             # Extract and format values for the DPG widgets
             current_frame = to_display_frame(obs)
-            current_action = ai_action[0] if ai_action.ndim > 1 else ai_action
-            
-            # Safely handle VecEnv nested infos/rewards
             current_info = infos[0] if isinstance(infos, (list, tuple, np.ndarray)) else infos
             current_reward = float(rewards[0]) if isinstance(rewards, (list, tuple, np.ndarray)) else float(rewards)
 
             # Safe texture and telemetry update
             dashboard.update(
                 obs=current_frame,
-                action=current_action,
+                action=snes_action,
                 info=current_info,
                 reward=current_reward
             )

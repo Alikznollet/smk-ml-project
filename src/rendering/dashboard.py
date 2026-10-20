@@ -1,6 +1,10 @@
 import dearpygui.dearpygui as dpg
 import numpy as np
-from src.rendering.widgets import Dock, DPGWidget, GameScreenWidget, SpeedometerWidget
+
+from src.rendering.widgets.game_screen_widget import GameScreenWidget
+from src.rendering.widgets.recorder_widget import RecorderWidget
+from src.rendering.widgets.speedometer_widget import SpeedometerWidget
+from src.rendering.dpg_widget import Dock, DPGWidget
 
 class TelemetryDashboard:
 	def __init__(self, title: str = "PPO Telemetry Station"):
@@ -57,6 +61,7 @@ def get_dashboard(height: int, width: int) -> TelemetryDashboard:
 	
 	dashboard.register_widget(Dock.GAME, GameScreenWidget(frame_height=height, frame_width=width, scale=2))
 	dashboard.register_widget(Dock.TELEMETRY, SpeedometerWidget(expected_max_speed=1000))
+	dashboard.register_widget(Dock.TELEMETRY, RecorderWidget(frame_height=height, frame_width=width))
 	
 	dashboard.setup()
 
