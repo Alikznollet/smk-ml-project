@@ -149,15 +149,6 @@ class ExperimentConfig:
 
 		env = self.get_reward()(env)
 
-		# If the render mode was provided and is rgb_array we will record.
-		if render_mode == "rgb_array":
-			env = gym.wrappers.RecordVideo(
-				env,
-				video_folder=f"{VIDEO_DIR}/{datetime.datetime.now().isoformat()}",
-				name_prefix="eval",
-				episode_trigger=lambda x: True
-			)
-
 		return env
 
 	def save(self, filepath: Path | str) -> None:
