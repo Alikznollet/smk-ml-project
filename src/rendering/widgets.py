@@ -5,11 +5,8 @@ from enum import Enum
 from collections import deque
 
 class Dock(Enum):
-	CENTER = "dock_center"
-	TOP = "dock_top"
-	BOTTOM = "dock_bottom"
-	LEFT = "dock_left"
-	RIGHT = "dock_right"
+	GAME = "col_game"
+	TELEMETRY = "col_telemetry"
 
 class DPGWidget(ABC):
 	@abstractmethod
