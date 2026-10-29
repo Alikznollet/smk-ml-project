@@ -7,10 +7,10 @@ import gymnasium as gym
 
 from src.config import config as cfg
 
-def build_vectorized_env(config: cfg.ExperimentConfig, num_envs=1, render_mode=None):
+def build_vectorized_env(config: cfg.ExperimentConfig, num_envs=1, render_mode=None, custom_state=None):
     """Builds a multiprocess environment, applies transposes, and stacks frames."""
     def make_env():
-        e = config.get_environment(render_mode=render_mode)
+        e = config.get_environment(render_mode=render_mode, custom_state=custom_state)
         # Monitor is required for training/eval stats, but gets in the way of manual watching
         return e if render_mode else Monitor(e)
         

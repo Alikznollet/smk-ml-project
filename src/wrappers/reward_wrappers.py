@@ -36,131 +36,138 @@ class SpeedBonusRewardWrapper(gym.RewardWrapper):
 
 
 class CheckpointProgressRewardWrapper(gym.RewardWrapper):
-    """Potential-Based Checkpoint & Waypoint Shaping Reward"""
+    """Simple Checkpoint Progress + Time-Decaying Direction Reward"""
 
     CHOICES = {
-        "lap_reward": {
-            "5.0 (Low)": 5.0,
-            "10.0 (Standard)": 10.0,
-            "20.0 (High)": 20.0,
+        "checkpoint_reward": {
+            "1.0 (Standard)": 1.0,
+            "2.0 (High)": 2.0,
+            "5.0 (Very High)": 5.0,
         },
-        "shape_weight": {
+        "speed_bonus": {
+            "0.0 (Off)": 0.0,
+            "1.0 (Standard)": 1.0,
+            "2.0 (High)": 2.0,
+        },
+        "direction_bonus": {
             "0.0 (Off - Checkpoints Only)": 0.0,
-            "0.25 (Light Waypoint Shaping)": 0.25,
-            "0.5 (Standard Waypoint Shaping)": 0.5,
-            "1.0 (Continuous - Full Segment Weight)": 1.0,
+            "0.005 (Subtle Guide)": 0.005,
+            "0.01 (Standard Guide)": 0.01,
+            "0.02 (Strong Guide)": 0.02,
         },
-        "time_penalty": {
-            "0.0 (None)": 0.0,
-            "0.001 (Standard - -0.06/sec)": 0.001,
-            "0.002 (Urgent - -0.12/sec)": 0.002,
-            "0.005 (Strict - -0.30/sec)": 0.005,
+        "decay_ticks": {
+            "60 (1 second decay)": 60,
+            "100 (~1.6 seconds - Default)": 100,
+            "180 (3 seconds decay)": 180,
         },
-        "max_idle_ticks": {
-            "180 (~3 seconds)": 180,
+        "tick_penalty": {
+            "0.001 (Light)": 0.001,
+            "0.002 (Standard)": 0.002,
+            "0.005 (Strict)": 0.005,
+        },
+        "max_ticks_without_progress": {
+            "180 (~3 seconds - Fast Reset)": 180,
             "300 (~5 seconds)": 300,
-            "500 (~8.3 seconds - Default)": 500,
-            "900 (~15 seconds)": 900,
-        },
-        "max_start_ticks": {
-            "180 (~3 seconds)": 180,
-            "300 (~5 seconds - Default)": 300,
-        },
-        "max_step_jump": {
-            "1.5 (Strict Glitch Filter)": 1.5,
-            "3.0 (Default)": 3.0,
-            "5.0 (Permissive)": 5.0,
-        },
-        "progress_eps": {
-            "0.005 (Sensitive)": 0.005,
-            "0.01 (Default)": 0.01,
-            "0.05 (Strict)": 0.05,
+            "500 (~8.3 seconds)": 500,
         },
     }
 
     def __init__(
         self,
         env,
-        waypoints: TrackWaypoints | None = None,
-        *,
-        lap_reward: float = 10.0,
-        shape_weight: float = 0.5,
-        time_penalty: float = 0.001,
-        max_idle_ticks: int = 500,
-        max_start_ticks: int = 300,
-        max_step_jump: float = 3.0,
-        progress_eps: float = 0.01,
+        checkpoint_reward: float = 1.0,
+        speed_bonus: float = 1.0,
+        direction_bonus: float = 0.01,
+        decay_ticks: int = 100,
+        tick_penalty: float = 0.002,
+        max_ticks_without_progress: int = 300,
     ):
         super().__init__(env)
-        if waypoints is None:
-            targets = load_ai_targets(cfg.BASE_DIR.parent / "data/SuperMarioKart-Snes/rom.sfc")
-            waypoints = TrackWaypoints(targets)
+        self.checkpoint_reward = checkpoint_reward
+        self.speed_bonus = speed_bonus
+        self.direction_bonus = direction_bonus
+        self.decay_ticks = decay_ticks
+        self.tick_penalty = tick_penalty
+        self.max_ticks_without_progress = max_ticks_without_progress
 
-        self.waypoints = waypoints
-        self.lap_reward = lap_reward
-        self.shape_weight = shape_weight
-        self.time_penalty = time_penalty
-        self.max_idle_ticks = max_idle_ticks      # steps without new best progress before truncating
-        self.max_start_ticks = max_start_ticks    # give up waiting for the race start after this many steps
-        self.max_step_jump = max_step_jump        # clips Lakitu respawns / lap-counter glitches, in segments
-        self.progress_eps = progress_eps          # minimum gain (in segments) that counts as progress
-        self._reset_state()
+        targets = load_ai_targets(cfg.BASE_DIR.parent / "data/SuperMarioKart-Snes/rom.sfc")
+        self.waypoints = TrackWaypoints(targets)
 
-    def _reset_state(self):
-        self._prev_phi = None
-        self._best_phi = None
-        self._idle_ticks = 0
-        self._start_wait = 0
-        self._started = False
+        self.highest_progress = None
+        self.ticks_since_progress = 0
 
-    def _potential(self, info):
-        """(phi, n_checkpoints) or (None, None) while the game reports no checkpoint data."""
-        n = info.get("totalCheckpoints", 0)
-        if n < 1:
-            return None, None
-        cp = info["current_checkpoint"]
-        phi = info["lap"] * n + cp
-        if self.shape_weight > 0.0:
-            course = info["course"]
-            if self.waypoints.has_course(course):
-                tx, ty = self.waypoints.target(course, cp)
-                px, py = self.waypoints.target(course, cp, ahead=-1)
-                segment = max(math.hypot(tx - px, ty - py), 1.0)
-                dist = math.hypot(tx - info["kart1_X"], ty - info["kart1_Y"])
-                phi += self.shape_weight * min(max(1.0 - dist / segment, 0.0), 1.0)
-        return phi, n
+    def _progress(self, info) -> int:
+        n = max(info.get("totalCheckpoints", 1), 1)
+        # Note: in Super Mario Kart RAM, lap often starts at 128 (or 0).
+        # Locking in `self.highest_progress` on frame 1 handles any starting lap offset automatically.
+        return info.get("lap", 0) * n + info.get("current_checkpoint", 0)
+
+    def _direction_reward(self, info, decay: float) -> float:
+        """Small reward for driving on the road toward the next waypoint, scaled by time decay."""
+        if self.direction_bonus <= 0.0 or decay <= 0.0:
+            return 0.0
+
+        # No bonus if off-road (64 = road), going backward, or stopped
+        if info.get("surface", 64) != 64 or info.get("isTurnedAround", 0) > 0:
+            return 0.0
+
+        speed = info.get("kart1_speed", 0.0)
+        if speed <= 0:
+            return 0.0
+
+        course = info.get("course")
+        if course is None or not self.waypoints.has_course(course):
+            return 0.0
+
+        cp = info.get("current_checkpoint", 0)
+        kx, ky = info.get("kart1_X", 0.0), info.get("kart1_Y", 0.0)
+        heading = info.get("kart1_direction", 0.0)
+
+        # Aim at the next checkpoint (ahead=1)
+        tx, ty = self.waypoints.target(course, cp, ahead=1)
+        rel_angle = self.waypoints.relative_angle(kx, ky, heading, tx, ty)
+
+        # Only reward when facing toward the waypoint (cos > 0), scaled by speed and time decay
+        alignment = max(0.0, math.cos(rel_angle))
+        norm_speed = min(speed / 1000.0, 1.0)
+
+        return self.direction_bonus * alignment * norm_speed * decay
 
     def reset(self, **kwargs):
-        self._reset_state()
-        return self.env.reset(**kwargs)
+        obs, info = self.env.reset(**kwargs)
+        # Initialize highest_progress to the starting checkpoint so Frame 1 doesn't give a free reward!
+        self.highest_progress = self._progress(info) if info else None
+        self.ticks_since_progress = 0
+        return obs, info
 
     def step(self, action):
-        obs, _, terminated, truncated, info = self.env.step(action)  # env reward is discarded on purpose
+        obs, _, terminated, truncated, info = self.env.step(action)
+        self.ticks_since_progress += 1
 
-        # The idle timer and time penalty wait for the start-of-race countdown.
-        if not self._started:
-            self._start_wait += 1
-            self._started = info["kart1_speed"] != 0 or self._start_wait >= self.max_start_ticks
+        progress = self._progress(info)
 
-        reward = -self.time_penalty if self._started else 0.0
+        # Lock in baseline on the very first step if reset() didn't have info populated yet
+        if self.highest_progress is None:
+            self.highest_progress = progress
 
-        phi, n = self._potential(info)
-        if phi is not None:
-            if self._prev_phi is None:                        # first valid step is the baseline
-                self._prev_phi = self._best_phi = phi
+        # Decay factor: starts at 1.0 right after a checkpoint, linearly drops to 0.0 at `decay_ticks`
+        decay = max(0.0, 1.0 - self.ticks_since_progress / self.decay_ticks)
+
+        # Only reward if we reached a BRAND NEW checkpoint (impossible to farm the same checkpoint twice)
+        if progress > self.highest_progress:
+            # Guard against SNES lap-underflow glitch (driving backward across the start/finish line)
+            if progress - self.highest_progress <= 3:
+                reward = self.checkpoint_reward + self.speed_bonus * decay
+                self.highest_progress = progress
+                self.ticks_since_progress = 0
             else:
-                delta = max(-self.max_step_jump, min(self.max_step_jump, phi - self._prev_phi))
-                reward += delta * self.lap_reward / n
-                self._prev_phi = phi
-                if phi > self._best_phi + self.progress_eps:
-                    self._best_phi = phi
-                    self._idle_ticks = 0
+                reward = -self.tick_penalty
+        else:
+            reward = -self.tick_penalty + self._direction_reward(info, decay)
 
-        if self._started:
-            self._idle_ticks += 1
-        if self._idle_ticks >= self.max_idle_ticks:
+        if self.ticks_since_progress >= self.max_ticks_without_progress:
             truncated = True
-            info["TimeLimit.truncated"] = not terminated  # SB3 derives this itself; harmless for custom PPO
+            info["TimeLimit.truncated"] = not terminated
 
         return obs, reward, terminated, truncated, info
 
