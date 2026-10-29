@@ -16,6 +16,21 @@ class ProcessType(str, Enum):
     PLAY = "PLAY"
     EXIT = "EXIT"
 
+def choose_state():
+    data_dir = (cfg.BASE_DIR.parent / "data").resolve()
+    stable_retro.data.Integrations.add_custom_path(str(data_dir))
+    states = stable_retro.data.list_states(
+        "SuperMarioKart-Snes",
+        inttype=stable_retro.data.Integrations.CUSTOM,
+    )
+
+    chosen_state = questionary.select(
+        "Choose a starting state.",
+        choices=states,
+    ).ask()
+    return chosen_state
+
+
 def main():
     print("=" * 50)
     print("      SUPER MARIO KART - RL PIPELINE")
@@ -97,7 +112,9 @@ def main():
         case ProcessType.EVALUATE:
             model_name = utils.choose_model()
             config = utils.load_config(model_name)
-            env = utils.build_vectorized_env(config, render_mode="rgb_array") # Will trigger recording and live view.
+
+            state = choose_state() # Choose a custom state.
+            env = utils.build_vectorized_env(config, render_mode="rgb_array", custom_state=state) # Will trigger recording and live view.
             model = utils.load_model(model_name, env, config)
 
             evaluate.evaluate_model(model_name, model, env)

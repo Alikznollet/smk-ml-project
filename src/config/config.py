@@ -231,7 +231,7 @@ class ExperimentConfig:
         self.total_timesteps_trained += steps
         self.history[-1]["steps"] += steps
 
-    def get_environment(self, render_mode: str | None = None):
+    def get_environment(self, render_mode: str | None = None, custom_state = None):
         """Initializes the Super Mario Kart environment with configured wrappers and parameters."""
         data_dir = (BASE_DIR.parent / "data").resolve()
         stable_retro.data.Integrations.add_custom_path(str(data_dir))
@@ -239,7 +239,7 @@ class ExperimentConfig:
         env = stable_retro.make(
             game="SuperMarioKart-Snes",
             inttype=stable_retro.data.Integrations.CUSTOM,
-            state=self.get_state(),
+            state=self.get_state() if not custom_state else custom_state,
             render_mode=render_mode,
         )
 
