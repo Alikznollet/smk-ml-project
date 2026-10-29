@@ -72,7 +72,10 @@ def main():
                     config.hyperparams["policy_kwargs"] = {}
                 config.hyperparams["policy_kwargs"]["share_features_extractor"] = False
                 config.hyperparams["policy_kwargs"]["net_arch"] = {"pi": [256, 256], "vf": [256, 256]}
-                model = PPO(utils.policy_for(env.observation_space), env, verbose=1, **config.hyperparams)
+
+                policy_type = utils.policy_for(env.observation_space)
+                optimal_device = "cpu" if policy_type == "MlpPolicy" else "auto"
+                model = PPO(policy=policy_type, env=env, device=optimal_device, verbose=1, **config.hyperparams)
             else:
                 # Otherwise we grab the model name.
                 model_name = utils.choose_model()
