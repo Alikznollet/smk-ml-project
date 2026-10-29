@@ -161,7 +161,7 @@ class ExperimentConfig:
 		hyperparams = questionary.select("PPO hyperparameters:", choices=list(HYPERPARAM_PRESETS)).ask()
 
 		n_framestack = int(questionary.text(
-			f"How frames to stack?",
+			f"How many frames to stack?",
 			default=str(4),
 			validate=lambda text: text.isdigit() and int(text) >= 1
 		).ask())
