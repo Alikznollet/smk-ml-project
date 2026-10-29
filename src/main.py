@@ -67,7 +67,10 @@ def main():
                 model_name = (questionary.text(
                     "What do you want to call the model?",
                 ).ask()).strip()
-                model = PPO(utils.policy_for(env.observation_space), env, verbose=1, **config.hyperparams)
+
+                policy_type = utils.policy_for(env.observation_space)
+                optimal_device = "cpu" if policy_type == "MlpPolicy" else "auto"
+                model = PPO(policy=policy_type, env=env, device=optimal_device, verbose=1, **config.hyperparams)
             else:
                 # Otherwise we grab the model name.
                 model_name = utils.choose_model()

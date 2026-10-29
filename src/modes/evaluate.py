@@ -4,23 +4,6 @@ from stable_baselines3 import PPO
 from src.rendering.dashboard import TelemetryDashboard, get_dashboard
 import torch
 
-def to_display_frame(obs: np.ndarray) -> np.ndarray:
-    """Robustly converts ANY SB3 observation (stacked, transposed, etc.) to a clean (H, W, 3) RGB image."""
-    frame = obs[0] if obs.ndim == 4 else obs
-    
-    if frame.ndim == 3:
-        if frame.shape[0] < frame.shape[1] and frame.shape[0] < frame.shape[2]:
-            frame = np.transpose(frame, (1, 2, 0))
-
-        if frame.shape[-1] > 3:
-            frame = frame[..., -3:]
-        elif frame.shape[-1] == 1:
-            frame = np.repeat(frame, 3, axis=-1)
-            
-    elif frame.ndim == 2:
-        frame = np.stack([frame]*3, axis=-1)
-    return np.ascontiguousarray(frame)
-
 def get_action_lookup(env):
     """Retrieves the 12-dim action array list from SuperMarioKartActionWrapperV1."""
     if hasattr(env, "get_attr"):
@@ -41,7 +24,12 @@ def evaluate_model(model_name: str, model: PPO, env) -> None:
         action_map = get_action_lookup(env)
 
         # Extract real pixel dimensions using our bulletproof formatter
-        display_frame = to_display_frame(obs)
+        try:
+            # If using a standard single environment
+            display_frame = env.unwrapped.get_screen()
+        except AttributeError:
+            # If using a Vectorized environment (make_vec_env)
+            display_frame = env.envs[0].unwrapped.get_screen()
         h, w, _ = display_frame.shape
 
         # Initialize dashboard with correct 224x256 dimensions
@@ -74,7 +62,12 @@ def evaluate_model(model_name: str, model: PPO, env) -> None:
             snes_action = action_map[discrete_id] if action_map is not None else np.zeros(12, dtype=np.int8)
 
             # Extract and format values for the DPG widgets
-            current_frame = to_display_frame(obs)
+            try:
+                # If using a standard single environment
+                current_frame = env.unwrapped.get_screen()
+            except AttributeError:
+                # If using a Vectorized environment (make_vec_env)
+                current_frame = env.envs[0].unwrapped.get_screen()
             current_info = infos[0] if isinstance(infos, (list, tuple, np.ndarray)) else infos
             current_reward = float(rewards[0]) if isinstance(rewards, (list, tuple, np.ndarray)) else float(rewards)
 

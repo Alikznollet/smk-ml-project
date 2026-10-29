@@ -48,12 +48,17 @@ def choose_state() :
 		).ask()
 		return chosen_state
 
+# TODO: Implement "Optuna" for this!!
 HYPERPARAM_PRESETS = {
 	"Default (SB3)": {},
 	"Stable pixels": dict(learning_rate=1e-4, n_steps=2048, batch_size=256,
 							n_epochs=4, target_kl=0.03, ent_coef=0.01),
 	"Fast / noisy": dict(learning_rate=3e-4, n_steps=1024, batch_size=128,
 						 n_epochs=10, ent_coef=0.0),
+	"RAM Optimized": dict(
+      learning_rate=3e-4, n_steps=2048, batch_size=64, 
+      n_epochs=10, ent_coef=0.05, target_kl=0.05
+  ),
 }
 
 @dataclass
@@ -160,8 +165,6 @@ class ExperimentConfig:
 			default=str(4),
 			validate=lambda text: text.isdigit() and int(text) >= 1
 		).ask())
-
-		# TODO: Based on Observation choice here alter models.
 
 		return cls(
 			[action, obs],
