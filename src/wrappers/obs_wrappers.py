@@ -166,3 +166,27 @@ class RetroVariablesObservationWrapper(gym.ObservationWrapper):
         ram_array.extend([rel_angle, norm_dist])
         
         return np.array(ram_array, dtype=np.float32)
+
+class HybridImageRamWrapper(gym.ObservationWrapper):
+    """Hybrid Image & Normalized RAM"""
+
+    def __init__(self, env):
+        super().__init__(env)
+        
+        # Instantiate the RAM wrapper NOT as part of the environment chain, 
+        # but purely as a helper object to reuse its __init__ and observation() logic.
+        self.ram_helper = NormalizedRamObservationWrapper(env)
+        
+        # Build the Dict space using the current env's space (Image) 
+        # and the helper's space (RAM)
+        self.observation_space = spaces.Dict({
+            "image": env.observation_space,
+            "ram": self.ram_helper.observation_space
+        })
+
+    def observation(self, obs):
+        # 'obs' here is the image array passed up from the environment
+        return {
+            "image": obs,
+            "ram": self.ram_helper.observation(obs)
+        }

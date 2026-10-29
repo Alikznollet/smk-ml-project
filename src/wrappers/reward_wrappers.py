@@ -1,5 +1,7 @@
 # wrappers/reward_wrappers.py
 import gymnasium as gym
+import math
+import src.config.config as cfg
 
 class DefaultRewardWrapper(gym.RewardWrapper):
 	"""Environment Reward (scenario.json / Lua)"""
