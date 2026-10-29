@@ -20,6 +20,10 @@ class SuperMarioKartActionWrapperV1(gym.ActionWrapper):
     # Define the exact button order expected by the emulator
     BUTTONS = ["B", "Y", "SELECT", "START", "UP", "DOWN", "LEFT", "RIGHT", "A", "X", "L", "R"]
 
+    CHOICES = {
+        "action_level": ["simple", "complex"]
+    }
+
     def __init__(self, env, action_level="simple"):
         super().__init__(env)
         

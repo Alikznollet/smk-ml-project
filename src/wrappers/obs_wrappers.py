@@ -1,144 +1,216 @@
+# wrappers/observation_wrappers.py
+import math
+import warnings
+import ast
+
+import cv2
 import gymnasium as gym
 import numpy as np
 from gymnasium import spaces
-import src.config.config as cfg
-import math
 
-# Rom addresses for lists of checkpoints and their sizes.
-TARGET_OFFSETS = {
-    0: (0x60F5A, 90),   1: (0x61CA9, 111),  2: (0x6198E, 99),   3: (0x61AA1, 105),
-    4: (0x61883, 105),  5: (0x61B96, 72),   6: (0x607C7, 135),  7: (0x6090B, 111),
-    8: (0x60ABE, 198),  9: (0x6063F, 120), 10: (0x61626, 108), 11: (0x61348, 87),
-    12: (0x61528, 69), 13: (0x6121D, 153), 14: (0x6175E, 123), 15: (0x61447, 105),
-    16: (0x60E6E, 75), 17: (0x61093, 138), 18: (0x60C16, 87),  19: (0x60D48, 138)
-}
+import src.config.config as cfg
+
+from src.utils.rom_tables import load_ai_targets
+from src.utils.track_geometry import TrackWaypoints
+
+class RamFeatureExtractor:
+    """RAM variables + ROM waypoints -> one float32 feature vector in [-1, 1].
+
+    Plain class (not a wrapper), so any wrapper can share it and the ROM is parsed once.
+
+    Layout:  scalars | surface one-hot (+ "other") | sin, cos of heading |
+             (sin, cos, distance) per lookahead waypoint | waypoint-valid flag
+    """
+
+    # variable -> value that maps to 1.0. Zero-centred, so a signed speed keeps its sign.
+    SCALARS = {"kart1_speed": 1200.0, "item_box": 15.0, "coins": 10.0, "isTurnedAround": 1.0}
+    # surface ids: road, sand, wall. Anything else lands in the extra "other" slot.
+    SURFACES = (64, 84, 128)
+    REQUIRED = ("surface", "kart1_direction", "kart1_X", "kart1_Y", "course", "current_checkpoint")
+
+    def __init__(self, waypoints: TrackWaypoints, n_lookahead: int = 2, dist_cap: float = 256.0):
+        self.waypoints = waypoints
+        self.n_lookahead = n_lookahead
+        self.dist_cap = dist_cap  # distances beyond this (in kart-position units) all read as 1.0
+        self.size = len(self.SCALARS) + len(self.SURFACES) + 1 + 2 + 3 * n_lookahead + 1
+        self.space = spaces.Box(low=-1.0, high=1.0, shape=(self.size,), dtype=np.float32)
+        self._keys_checked = False
+        self._courses_checked = set()
+
+    def _check_keys(self, info):
+        missing = [k for k in (*self.SCALARS, *self.REQUIRED) if k not in info]
+        if missing:
+            raise KeyError(f"RAM variables missing from data.json / lookup_all(): {missing}")
+        self._keys_checked = True
+
+    def _check_course(self, course, info):
+        """One-off sanity check: the game's checkpoint count should match the ROM waypoint count."""
+        self._courses_checked.add(course)
+        total = info.get("totalCheckpoints")
+        if total is not None and self.waypoints.has_course(course) and self.waypoints.count(course) != total:
+            warnings.warn(
+                f"course {course}: ROM has {self.waypoints.count(course)} AI targets but the game reports "
+                f"totalCheckpoints={total}. If this is wrong for every course, current_checkpoint probably "
+                f"doesn't index the AI targets, or the target record size is off."
+            )
+
+    def __call__(self, info) -> np.ndarray:
+        if not self._keys_checked:
+            self._check_keys(info)
+
+        features = [float(np.clip(info[name] / scale, -1.0, 1.0)) for name, scale in self.SCALARS.items()]
+
+        surface = info["surface"]
+        features += [float(surface == s) for s in self.SURFACES]
+        features.append(float(surface not in self.SURFACES))
+
+        heading = info["kart1_direction"]
+        theta = heading / 256.0 * 2.0 * math.pi  # continuous at the 255 -> 0 wrap
+        features += [math.sin(theta), math.cos(theta)]
+
+        course, cp = info["course"], info["current_checkpoint"]
+        kx, ky = info["kart1_X"], info["kart1_Y"]
+        valid = self.waypoints.has_course(course)
+        if valid and course not in self._courses_checked:
+            self._check_course(course, info)
+
+        for i in range(self.n_lookahead):
+            if valid:
+                tx, ty = self.waypoints.target(course, cp, ahead=i)
+                rel = self.waypoints.relative_angle(kx, ky, heading, tx, ty)
+                dist = min(math.hypot(tx - kx, ty - ky), self.dist_cap) / self.dist_cap
+                features += [math.sin(rel), math.cos(rel), dist]
+            else:
+                features += [0.0, 0.0, 0.0]
+        features.append(1.0 if valid else 0.0)
+
+        return np.asarray(features, dtype=np.float32)
+
+
+def make_ram_extractor(rom_path=None, *, n_lookahead: int = 2, dist_cap: float = 256.0,
+                       **waypoint_kwargs) -> RamFeatureExtractor:
+    """Build an extractor from the ROM. waypoint_kwargs go to TrackWaypoints (scale, index_offset, ...)."""
+    targets = load_ai_targets(rom_path)
+    return RamFeatureExtractor(TrackWaypoints(targets, **waypoint_kwargs), n_lookahead, dist_cap)
+
+class ImagePreprocessor:
+    """Crop -> grayscale -> resize for an (H, W, 3) uint8 frame. Output stays (h, w, 1) uint8.
+ 
+    Plain class (not a wrapper) so the image-only and hybrid wrappers share it.
+ 
+    size       (width, height) of the output. (84, 84) is the usual PPO default.
+    grayscale  False keeps 3 colour channels (worth testing if image-only: sand vs road can look alike in gray).
+    crop       (top, bottom, left, right) pixels to cut off the ORIGINAL frame before resizing, e.g. the HUD/sky.
+               Look at a real frame before choosing; None keeps everything.
+    """
+ 
+    def __init__(self, in_space, size=(84, 84), grayscale=True, crop=None):
+        if isinstance(crop, str):
+            crop = None if crop.startswith("None") else ast.literal_eval(crop)
+        if isinstance(size, str):
+            size = None if size.startswith("None") else ast.literal_eval(size)
+        if not (isinstance(in_space, spaces.Box) and in_space.dtype == np.uint8 and len(in_space.shape) == 3):
+            raise ValueError(f"ImagePreprocessor needs a uint8 (H, W, C) Box, got {in_space}")
+        h, w, c = in_space.shape
+        top, bottom, left, right = crop or (0, 0, 0, 0)
+        if top + bottom >= h or left + right >= w or min(top, bottom, left, right) < 0:
+            raise ValueError(f"crop {crop} doesn't fit a {w}x{h} frame")
+        if grayscale and c != 3:
+            raise ValueError(f"grayscale needs a 3-channel frame, got {c} channels")
+        self.size, self.grayscale = tuple(size), grayscale
+        self._rows = slice(top, h - bottom)
+        self._cols = slice(left, w - right)
+        out_c = 1 if grayscale else c
+        self.space = spaces.Box(low=0, high=255, shape=(self.size[1], self.size[0], out_c), dtype=np.uint8)
+ 
+    def __call__(self, frame: np.ndarray) -> np.ndarray:
+        frame = frame[self._rows, self._cols]
+        if self.grayscale:
+            frame = cv2.cvtColor(frame, cv2.COLOR_RGB2GRAY)
+        frame = cv2.resize(frame, self.size, interpolation=cv2.INTER_AREA)  # INTER_AREA = best for shrinking
+        return frame.reshape(self.space.shape)  # cv2 drops the channel axis for 1-channel images
+
 
 class RetroImageObservationWrapper(gym.ObservationWrapper):
-    """Standard Image"""
+    """Preprocessed image (crop / grayscale / resize). Pass size=None to keep the raw frame."""
 
-    def observation(self, obs):
-        return obs
-
-class NormalizedRamObservationWrapper(gym.ObservationWrapper):
-    """Normalized RAM"""
-
-    ram_vars = {
-        "kart1_speed": 1200.0,
-        "kart1_direction": 255.0, 
-        "surface": 100.0, 
-        "item_box": 15.0, 
-        "coins": 10.0,
-        "isTurnedAround": 1.0,
+    CHOICES = {
+        "size": {
+            "84x84 (PPO Standard)": (84, 84),
+            "64x64 (Fast)": (64, 64),
+            "128x128 (High Res)": (128, 128),
+            "Raw Frame (No Resize)": None,
+        },
+        "crop": {
+            "None (Full Frame)": None,
+            "Bottom Screen Only / Split-Screen Crop (112, 0, 0, 0)": (112, 0, 0, 0),
+            "Trim HUD & Bottom Map (20, 112, 0, 0)": (20, 112, 0, 0),
+        },
     }
 
-    def __init__(self, env):
+    def __init__(self, env, size=(84, 84), grayscale: bool = True, crop=None):
         super().__init__(env)
-        # 1. Parse the ROM once on startup
-        self.track_waypoints = self._load_waypoints_from_rom(cfg.BASE_DIR.parent / "data/SuperMarioKart-Snes/rom.sfc")
-        
-        # Observation space: The RAM vars + 2 extra floats (relative_angle, distance)
-        # Bounded perfectly between -1.0 and +1.0
-        self.observation_space = spaces.Box(
-            low=-1.0, high=1.0, shape=(len(self.ram_vars) + 2,), dtype=np.float32
-        )
-
-    def _load_waypoints_from_rom(self, rom_path: str) -> dict:
-        waypoints = {}
-        with open(rom_path, "rb") as f:
-            for course_id, (offset, length) in TARGET_OFFSETS.items():
-                f.seek(offset)
-                raw_bytes = f.read(length)
-                
-                track_pts = []
-                # Read 2 bytes at a time (X tile, Y tile)
-                for i in range(0, length, 2):
-                    if i + 1 < length:
-                        # Convert tile coordinate to pixel coordinate (* 8)
-                        x_pixel = raw_bytes[i] * 8
-                        y_pixel = raw_bytes[i+1] * 8
-                        track_pts.append((x_pixel, y_pixel))
-                        
-                waypoints[course_id] = track_pts
-        return waypoints
-
-    def _get_relative_angle(self, kart_x, kart_y, kart_heading, target_x, target_y):
-        """Calculates the angle difference between where the kart is facing and the target."""
-        # 1. Find the absolute angle to the target
-        dy = target_y - kart_y
-        dx = target_x - kart_x
-        # math.atan2 returns radians between -pi and pi
-        target_angle_rad = math.atan2(dy, dx)
-        
-        # 2. Convert kart heading (0-255) to radians (-pi to pi)
-        # In SMK, 0 is usually facing East (Right), 64 is South, 128 is West, 192 is North
-        kart_angle_rad = (kart_heading / 255.0) * (2 * math.pi)
-        
-        # 3. Calculate difference and wrap to [-pi, pi]
-        angle_diff = target_angle_rad - kart_angle_rad
-        angle_diff = (angle_diff + math.pi) % (2 * math.pi) - math.pi
-        
-        # 4. Normalize to [-1.0, 1.0] for the neural network
-        return angle_diff / math.pi
+        # Note: JSON serializes tuples as lists, so ImagePreprocessor already converts `tuple(size)`
+        self.preprocess = None if size is None else ImagePreprocessor(env.observation_space, size, grayscale, crop)
+        if self.preprocess:
+            self.observation_space = self.preprocess.space
 
     def observation(self, obs):
-        info = self.env.unwrapped.data.lookup_all()
-        ram_array = []
-        
-        # 1. Process standard variables exactly like before
-        for name, max_val in self.ram_vars.items():
-            scaled_val = (info.get(name, 0) / max_val) * 2.0 - 1.0
-            ram_array.append(np.clip(scaled_val, -1.0, 1.0))
-            
-        # 2. Advanced GPS calculations!
-        course_id = info.get("course", 0)
-        cp_id = info.get("current_checkpoint", 0)
-        
-        # Fallback to zeros if course/checkpoint somehow goes out of bounds
-        rel_angle = 0.0
-        norm_dist = 0.0
-        
-        if course_id in self.track_waypoints:
-            course_pts = self.track_waypoints[course_id]
-            
-            if 0 <= cp_id < len(course_pts):
-                target_x, target_y = course_pts[cp_id]
-                kart_x = info.get("kart1_X", 0)
-                kart_y = info.get("kart1_Y", 0)
-                kart_heading = info.get("kart1_direction", 0)
-                
-                # Compute Angle
-                rel_angle = self._get_relative_angle(kart_x, kart_y, kart_heading, target_x, target_y)
-                
-                # Compute Distance
-                raw_dist = math.sqrt((target_x - kart_x)**2 + (target_y - kart_y)**2)
-                # Normalize distance (Assuming max distance on a 1024x1024 map is ~1448)
-                norm_dist = np.clip((raw_dist / 1448.0) * 2.0 - 1.0, -1.0, 1.0)
-                
-        # 3. Append our new "GPS" metrics to the state vector
-        ram_array.extend([rel_angle, norm_dist])
-        
-        return np.array(ram_array, dtype=np.float32)
+        return self.preprocess(obs) if self.preprocess else obs
+
+
+class NormalizedRamObservationWrapper(gym.ObservationWrapper):
+    """Normalized RAM + ROM waypoint features"""
+
+    CHOICES = {
+        "n_lookahead": [1, 2, 3, 4, 5],
+        "dist_cap": [128.0, 256.0, 512.0],
+    }
+
+    def __init__(self, env, n_lookahead: int = 2, dist_cap: float = 256.0, **extractor_kwargs):
+        super().__init__(env)
+        self.extractor = make_ram_extractor(
+            cfg.BASE_DIR.parent / "data/SuperMarioKart-Snes/rom.sfc",
+            n_lookahead=n_lookahead,
+            dist_cap=dist_cap,
+            **extractor_kwargs,
+        )
+        self.observation_space = self.extractor.space
+
+    def observation(self, obs):
+        return self.extractor(self.env.unwrapped.data.lookup_all())
+
 
 class HybridImageRamWrapper(gym.ObservationWrapper):
     """Hybrid Image & Normalized RAM"""
 
-    def __init__(self, env):
+    CHOICES = {
+        **RetroImageObservationWrapper.CHOICES,
+        **NormalizedRamObservationWrapper.CHOICES,
+    }
+
+    def __init__(
+        self,
+        env,
+        size=(84, 84),
+        grayscale: bool = True,
+        crop=None,
+        n_lookahead: int = 2,
+        dist_cap: float = 256.0,
+        **extractor_kwargs,
+    ):
         super().__init__(env)
-        
-        # Instantiate the RAM wrapper NOT as part of the environment chain, 
-        # but purely as a helper object to reuse its __init__ and observation() logic.
-        self.ram_helper = NormalizedRamObservationWrapper(env)
-        
-        # Build the Dict space using the current env's space (Image) 
-        # and the helper's space (RAM)
+        self.preprocess = ImagePreprocessor(env.observation_space, size=size, grayscale=grayscale, crop=crop)
+        self.extractor = make_ram_extractor(
+            cfg.BASE_DIR.parent / "data/SuperMarioKart-Snes/rom.sfc",
+            n_lookahead=n_lookahead,
+            dist_cap=dist_cap,
+            **extractor_kwargs,
+        )
         self.observation_space = spaces.Dict({
-            "image": env.observation_space,
-            "ram": self.ram_helper.observation_space
+            "image": self.preprocess.space,
+            "ram": self.extractor.space,
         })
 
     def observation(self, obs):
-        # 'obs' here is the image array passed up from the environment
-        return {
-            "image": obs,
-            "ram": self.ram_helper.observation(obs)
-        }
+        return {"image": self.preprocess(obs), "ram": self.extractor(self.env.unwrapped.data.lookup_all())}
