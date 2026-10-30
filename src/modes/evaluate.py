@@ -68,6 +68,7 @@ def evaluate_model(model_name: str, model: PPO, env) -> None:
             except AttributeError:
                 # If using a Vectorized environment (make_vec_env)
                 current_frame = env.envs[0].unwrapped.get_screen()
+            
             current_info = infos[0] if isinstance(infos, (list, tuple, np.ndarray)) else infos
             current_reward = float(rewards[0]) if isinstance(rewards, (list, tuple, np.ndarray)) else float(rewards)
 
@@ -79,8 +80,11 @@ def evaluate_model(model_name: str, model: PPO, env) -> None:
             frames_to_render = current_info.get("skipped_frames", [current_frame])
 
             # If there have been frames skipped this will correctly render them.
-            for frame in frames_to_render:
-                start_time = time.perf_counter()
+            for i, frame in enumerate(frames_to_render):
+                # For all skipped frames we need to restart the counter.
+                if i > 0:
+                    start_time = time.perf_counter()
+
                 # Safe texture and telemetry update
                 dashboard.update(
                     obs=frame,
@@ -89,15 +93,15 @@ def evaluate_model(model_name: str, model: PPO, env) -> None:
                     reward=current_reward
                 )
 
-                is_done = dones[0] if isinstance(dones, (list, tuple, np.ndarray)) else dones
-                if is_done:
-                    print("Episode finished. Resetting...")
-
                 # Maintain synchronous 60 FPS
                 elapsed = time.perf_counter() - start_time
                 time_to_sleep = frame_time - elapsed
                 if time_to_sleep > 0:
                     time.sleep(time_to_sleep)
+
+            is_done = dones[0] if isinstance(dones, (list, tuple, np.ndarray)) else dones
+            if is_done:
+                print("Episode finished. Resetting...")
 
     except KeyboardInterrupt:
         print("\n[SYSTEM] Run interrupted by user. Cleaning up...")
