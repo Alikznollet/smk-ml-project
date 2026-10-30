@@ -14,13 +14,13 @@ import ast
 import src.wrappers.action_wrappers as actions
 import src.wrappers.obs_wrappers as observations
 import src.wrappers.reward_wrappers as rewards
+from src.wrappers.frameskip import SkipFrame
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 MODELS_DIR = (BASE_DIR.parent / "models").resolve()
 VIDEO_DIR = (BASE_DIR.parent / "videos").resolve()
 LOGS_DIR = (BASE_DIR.parent / "tensorboard-logs").resolve()
 MODELS_DIR.mkdir(parents=True, exist_ok=True)
-
 
 def get_wrapper_params(wrapper_cls: type[gym.Wrapper]) -> dict:
     """Returns a dict of {param_name: default_value} for a wrapper class."""
@@ -179,6 +179,7 @@ class ExperimentConfig:
     wrappers: list[dict | str]
     total_timesteps_trained: int = 0
     n_framestack: int = 1
+    n_frameskip: int = 1
     hyperparams: dict = field(default_factory=dict)
 
     # History of states, rewards and the amount of steps spent on them.
@@ -261,6 +262,10 @@ class ExperimentConfig:
 
         env = self.get_reward()(env)
 
+        # Apply frameskip
+        if self.n_frameskip > 1:
+            env = SkipFrame(env, skip=self.n_frameskip)
+
         return env
 
     def save(self, filepath: Path | str) -> None:
@@ -283,6 +288,14 @@ class ExperimentConfig:
             "PPO hyperparameters:", choices=list(HYPERPARAM_PRESETS)
         ).ask()
 
+        n_frameskip = int(
+            questionary.text(
+                "How many frames to skip?",
+                default=str(4),
+                validate=lambda text: text.isdigit() and int(text) >= 1,
+            ).ask()
+        )
+
         n_framestack = int(
             questionary.text(
                 "How many frames to stack?",
@@ -295,6 +308,7 @@ class ExperimentConfig:
             [action, obs],
             hyperparams=HYPERPARAM_PRESETS[hyperparams],
             n_framestack=n_framestack,
+            n_frameskip=n_frameskip
         )
 
 
