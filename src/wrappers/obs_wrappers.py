@@ -69,7 +69,7 @@ class RamFeatureExtractor:
         features += [math.sin(theta), math.cos(theta)]
 
         course, cp = info["course"], info["current_checkpoint"]
-        kx, ky = info["kart1_X"], info["kart1_Y"]
+        kx, ky = info["kart1_X"] / 4.0, info["kart1_Y"] / 4.0 # We divide by 4 because the position is stored as "sub-pixels"
         valid = self.waypoints.has_course(course)
         if valid and course not in self._courses_checked:
             self._check_course(course, info)
