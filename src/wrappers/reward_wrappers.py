@@ -120,7 +120,7 @@ class CheckpointProgressRewardWrapper(gym.RewardWrapper):
             return 0.0
 
         cp = info.get("current_checkpoint", 0)
-        kx, ky = info.get("kart1_X", 0.0), info.get("kart1_Y", 0.0)
+        kx, ky = info.get("kart1_X", 0.0) / 4.0, info.get("kart1_Y", 0.0) / 4.0 # We divide by 4 because of storage "sub-pixel"
         heading = info.get("kart1_direction", 0.0)
 
         # Aim at the next checkpoint (ahead=1)
@@ -146,16 +146,12 @@ class CheckpointProgressRewardWrapper(gym.RewardWrapper):
 
         progress = self._progress(info)
 
-        # Lock in baseline on the very first step if reset() didn't have info populated yet
         if self.highest_progress is None:
             self.highest_progress = progress
 
-        # Decay factor: starts at 1.0 right after a checkpoint, linearly drops to 0.0 at `decay_ticks`
         decay = max(0.0, 1.0 - self.ticks_since_progress / self.decay_ticks)
 
-        # Only reward if we reached a BRAND NEW checkpoint (impossible to farm the same checkpoint twice)
         if progress > self.highest_progress:
-            # Guard against SNES lap-underflow glitch (driving backward across the start/finish line)
             if progress - self.highest_progress <= 3:
                 reward = self.checkpoint_reward + self.speed_bonus * decay
                 self.highest_progress = progress
