@@ -76,23 +76,28 @@ def evaluate_model(model_name: str, model: PPO, env) -> None:
             current_info["critic_value"] = critic_value
             current_info["action_probs"] = action_probs
 
-            # Safe texture and telemetry update
-            dashboard.update(
-                obs=current_frame,
-                action=snes_action,
-                info=current_info,
-                reward=current_reward
-            )
+            frames_to_render = current_info.get("skipped_frames", [current_frame])
 
-            is_done = dones[0] if isinstance(dones, (list, tuple, np.ndarray)) else dones
-            if is_done:
-                print("Episode finished. Resetting...")
+            # If there have been frames skipped this will correctly render them.
+            for frame in frames_to_render:
+                start_time = time.perf_counter()
+                # Safe texture and telemetry update
+                dashboard.update(
+                    obs=frame,
+                    action=snes_action,
+                    info=current_info,
+                    reward=current_reward
+                )
 
-            # Maintain synchronous 60 FPS
-            elapsed = time.perf_counter() - start_time
-            time_to_sleep = frame_time - elapsed
-            if time_to_sleep > 0:
-                time.sleep(time_to_sleep)
+                is_done = dones[0] if isinstance(dones, (list, tuple, np.ndarray)) else dones
+                if is_done:
+                    print("Episode finished. Resetting...")
+
+                # Maintain synchronous 60 FPS
+                elapsed = time.perf_counter() - start_time
+                time_to_sleep = frame_time - elapsed
+                if time_to_sleep > 0:
+                    time.sleep(time_to_sleep)
 
     except KeyboardInterrupt:
         print("\n[SYSTEM] Run interrupted by user. Cleaning up...")
