@@ -100,7 +100,24 @@ def choose_model() -> str:
         print("[WARNING] No models found on disk.")
         sys.exit(0)
 
-    return questionary.select(
-        "Choose a model",
-        choices=models
-    ).ask().split(" ")[0]
+    choices = []
+    for m in models:
+        name = m.split(" ")[0]
+        notes = cfg.ExperimentConfig.read_notes(cfg.MODELS_DIR / name)
+
+        title = m
+        if notes:
+            parts = [p.strip() for p in notes[-1][2:].split(" | ")]   # date | context | steps | message
+            message = parts[-1] if len(parts) > 1 else ""
+            if len(message) > 60:
+                message = message[:57] + "..."
+            title = f"{m}  |  {parts[0]}: {message}"
+
+        choices.append(questionary.Choice(title=title, value=name))
+
+    name = questionary.select("Choose a model", choices=choices).ask()
+    if name is None:        # Ctrl-C
+        sys.exit(0)
+
+    cfg.ExperimentConfig.print_notes(cfg.MODELS_DIR / name)
+    return name

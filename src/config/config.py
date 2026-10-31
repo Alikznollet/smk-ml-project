@@ -7,6 +7,7 @@ import importlib.util
 from dataclasses import dataclass, asdict, field
 from pathlib import Path
 from functools import partial
+from datetime import datetime
 
 import questionary
 import gymnasium as gym
@@ -26,15 +27,20 @@ LOGS_DIR = (BASE_DIR.parent / "tensorboard-logs").resolve()
 MODELS_DIR.mkdir(parents=True, exist_ok=True)
 
 # Layout inside a model directory:
-#   <model_name>/config.json
+#   <model_name>/config.json                    <- training settings only (frameskip, framestack, hyperparams, total steps)
+#   <model_name>/notes.md                       <- one commit-style line per note
+#   <model_name>/wrappers/manifest.json         <- SINGLE source of truth for wrappers: class path + kwargs of the
+#                                                  observation / action wrapper and every reward (+ its state / steps)
 #   <model_name>/wrappers/observation.py        <- snapshot of the observation wrapper's module
 #   <model_name>/wrappers/action.py             <- snapshot of the action wrapper's module
-#   <model_name>/wrappers/rewards/reward_0.py   <- one snapshot per reward in the history
+#   <model_name>/wrappers/rewards/reward_0.py   <- one snapshot per reward in the history (index = position in manifest)
 #   <model_name>/wrappers/rewards/reward_1.py
-#   <model_name>/wrappers/manifest.json         <- class + kwargs (+ state/steps) for everything above
 WRAPPERS_SUBDIR = "wrappers"
 REWARDS_SUBDIR = "rewards"
 MANIFEST_NAME = "manifest.json"
+
+# Dataclass fields that live in the manifest instead of config.json
+MANIFEST_FIELDS = ("observation_wrapper", "action_wrapper", "history")
 
 
 def get_wrapper_params(wrapper_cls: type[gym.Wrapper]) -> dict:
@@ -254,7 +260,7 @@ class ExperimentConfig:
     history: list[dict] = field(default_factory=list)
 
     def __post_init__(self):
-        # Not a dataclass field, so it never ends up in config.json.
+        # Not a dataclass field, so it never gets written out.
         # When set (by load()), wrappers are rebuilt from the backed-up code instead of live src/.
         self._snapshot_dir: Path | None = None
 
@@ -270,10 +276,11 @@ class ExperimentConfig:
     def _save_wrapper_code(self, model_dir: Path | str) -> None:
         """
         Snapshots every wrapper used by this experiment under <model_dir>/wrappers and
-        (re)writes manifest.json with the class path and kwargs of each one.
+        (re)writes manifest.json, which is the only place their class paths and kwargs are stored.
 
         Snapshot files are write-once: if a file already exists it is the code the model
         was actually trained with, so it is never overwritten by later (edited) src code.
+        The manifest is rewritten on every save (steps trained change, rewards get appended).
         """
         wrappers_dir = Path(model_dir) / WRAPPERS_SUBDIR
         (wrappers_dir / REWARDS_SUBDIR).mkdir(parents=True, exist_ok=True)
@@ -286,7 +293,6 @@ class ExperimentConfig:
 
         for i, entry in enumerate(self.history):
             info = self._save_single_wrapper(entry["reward"], wrappers_dir, "reward", index=i)
-            info["index"] = i
             info["state"] = entry.get("state")
             info["steps"] = entry.get("steps", 0)
             manifest["rewards"].append(info)
@@ -311,8 +317,7 @@ class ExperimentConfig:
                 # so the backup can be imported on its own later.
                 source = inspect.getsource(module)
                 with open(dest, "w") as f:
-                    f.write(f"# Auto-backed up from {wrapper_cls.__module__} (class {class_name})\n")
-                    f.write(f"# kwargs used: {kwargs}\n\n")
+                    f.write(f"# Auto-backed up from {wrapper_cls.__module__} (class {class_name})\n\n")
                     f.write(source)
             except Exception as e:
                 print(f"[Warning] Could not backup source for {class_path}: {e}")
@@ -320,7 +325,6 @@ class ExperimentConfig:
         return {
             "file": rel.as_posix(),
             "class_path": class_path,
-            "class_name": class_name,
             "kwargs": kwargs,
         }
 
@@ -348,6 +352,52 @@ class ExperimentConfig:
         with open(Path(model_dir) / WRAPPERS_SUBDIR / MANIFEST_NAME) as f:
             return json.load(f)
 
+    #
+    # Notes
+    #
+
+    def add_note(self, model_dir: Path | str, message: str | None = None) -> None:
+        """Appends one commit-style line to <model_dir>/notes.md. Empty message = skip."""
+        if message is None:
+            message = questionary.text("Note for this save (Enter to skip):").ask()
+        if not message or not message.strip():
+            return
+
+        message = " ".join(message.split())  # keep it to a single line
+
+        if self.history:
+            idx = len(self.history) - 1
+            class_path, _ = normalize_spec(self.history[-1]["reward"])
+            context = f"#{idx} {class_path.split('.')[-1]} @ {self.history[-1].get('state', '-')}"
+        else:
+            context = "no reward yet"
+
+        stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
+        line = f"- {stamp} | {context} | {self.total_timesteps_trained:,} steps | {message}\n"
+
+        notes_path = Path(model_dir) / "notes.md"
+        is_new = not notes_path.exists()
+        with open(notes_path, "a", encoding="utf-8") as f:
+            if is_new:
+                f.write("# Notes\n\n")
+            f.write(line)
+
+    @staticmethod
+    def read_notes(model_dir: Path | str) -> list[str]:
+        """Returns the note lines (without the '# Notes' header) from <model_dir>/notes.md."""
+        notes_path = Path(model_dir) / "notes.md"
+        if not notes_path.exists():
+            return []
+        return [l.rstrip() for l in notes_path.read_text(encoding="utf-8").splitlines() if l.startswith("- ")]
+
+    @staticmethod
+    def print_notes(model_dir: Path | str, last: int = 5) -> None:
+        notes = ExperimentConfig.read_notes(model_dir)
+        if not notes:
+            return
+        print("\nRecent notes:")
+        for l in notes[-last:]:
+            print(f"  {l}")
     #
     # Accessors
     #
@@ -427,21 +477,34 @@ class ExperimentConfig:
     # Persistence
     #
 
-    def save(self, dir: Path | str) -> None:
-        """Writes config.json plus the wrapper backups into the model directory `dir`."""
+    def save(self, dir: Path | str, note: str | None = None, prompt_note: bool = True) -> None:
+        """
+        Writes the model directory:
+          config.json   - training settings only
+          wrappers/     - snapshots + manifest.json (wrapper classes, kwargs, reward history)
+          notes.md      - appended to if `note` is given, or if prompt_note=True (asks interactively, Enter skips)
+        """
         dir = Path(dir)
         dir.mkdir(parents=True, exist_ok=True)
 
-        with open(dir / "config.json", "w") as f:
-            json.dump(asdict(self), f, indent=4)
+        # Wrapper specs and the reward history live in the manifest, so they're left out here.
+        config = asdict(self)
+        for key in MANIFEST_FIELDS:
+            config.pop(key)
 
-        # Now save the individual wrappers (+ manifest with their kwargs)
+        with open(dir / "config.json", "w") as f:
+            json.dump(config, f, indent=4)
+
         self._save_wrapper_code(dir)
+
+        if note is not None or prompt_note:
+            self.add_note(dir, note)
 
     @classmethod
     def load(cls, filepath: Path | str, use_snapshots: bool = True) -> "ExperimentConfig":
         """
-        Loads a config from a model directory or its config.json.
+        Loads a config from a model directory or its config.json, merging in the wrapper
+        specs and reward history from wrappers/manifest.json.
 
         With use_snapshots=True (default) wrappers are rebuilt from the code saved in
         <model_dir>/wrappers, so editing src/ afterwards doesn't change old experiments.
@@ -451,13 +514,26 @@ class ExperimentConfig:
         filepath = Path(filepath)
         if filepath.is_dir():
             filepath = filepath / "config.json"
+        model_dir = filepath.parent
 
         with open(filepath, "r") as f:
             data = json.load(f)
 
+        manifest = cls.load_manifest(model_dir)
+        data["observation_wrapper"] = (manifest["observation"]["class_path"], manifest["observation"]["kwargs"])
+        data["action_wrapper"] = (manifest["action"]["class_path"], manifest["action"]["kwargs"])
+        data["history"] = [
+            {
+                "reward": (r["class_path"], r["kwargs"]),
+                "state": r["state"],
+                "steps": r["steps"],
+            }
+            for r in manifest["rewards"]
+        ]
+
         config = cls(**data)
         if use_snapshots:
-            config._snapshot_dir = filepath.parent
+            config._snapshot_dir = model_dir
         return config
 
     @classmethod
