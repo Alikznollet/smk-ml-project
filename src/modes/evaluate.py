@@ -3,6 +3,7 @@ import numpy as np
 from stable_baselines3 import PPO
 from src.rendering.dashboard import TelemetryDashboard, get_dashboard
 import torch
+import sounddevice as sd
 
 def get_action_lookup(env):
     """Retrieves the 12-dim action array list from SuperMarioKartActionWrapperV1."""
@@ -37,6 +38,13 @@ def evaluate_model(model_name: str, model: PPO, env) -> None:
 
         target_fps = 60
         frame_time = 1.0 / target_fps
+
+        try:
+            audio_stream = sd.OutputStream(samplerate=32000, channels=2, dtype='int16')
+            audio_stream.start()
+        except Exception as e:
+            print(f"[Warning] Could not connect to audio device. Running silently. ({e})")
+            audio_stream = None
 
         while dashboard.is_running():
             start_time = time.perf_counter()
@@ -78,6 +86,12 @@ def evaluate_model(model_name: str, model: PPO, env) -> None:
             current_info["action_probs"] = action_probs
 
             frames_to_render = current_info.get("skipped_frames", [current_frame])
+            audio_to_play = current_info.get("skipped_audio", [])
+            if not audio_to_play:
+                try:
+                    audio_to_play = [env.unwrapped.em.get_audio()]
+                except AttributeError:
+                    pass
 
             # If there have been frames skipped this will correctly render them.
             for i, frame in enumerate(frames_to_render):
@@ -93,11 +107,15 @@ def evaluate_model(model_name: str, model: PPO, env) -> None:
                     reward=current_reward
                 )
 
-                # Maintain synchronous 60 FPS
-                elapsed = time.perf_counter() - start_time
-                time_to_sleep = frame_time - elapsed
-                if time_to_sleep > 0:
-                    time.sleep(time_to_sleep)
+                if audio_stream is not None and i < len(audio_to_play):
+                # The audio buffer naturally locks the loop to 60 FPS
+                    audio_stream.write(audio_to_play[i])
+                else:
+                    # If audio failed or is missing, use manual sleep to prevent fast-forwarding
+                    elapsed = time.perf_counter() - start_time
+                    time_to_sleep = frame_time - elapsed
+                    if time_to_sleep > 0:
+                        time.sleep(time_to_sleep)
 
             is_done = dones[0] if isinstance(dones, (list, tuple, np.ndarray)) else dones
             if is_done:
