@@ -9,7 +9,7 @@ from src.utils import utils
 
 def train_model(model_name: str, model: PPO, config: cfg.ExperimentConfig, env, timesteps: int) -> None:
     # First of all write the current config.json
-    config.save(cfg.MODELS_DIR / model_name / "config.json")
+    config.save(cfg.MODELS_DIR / model_name)
 
     demo_dir = cfg.BASE_DIR.parent / "demonstrations"
     demos = list(demo_dir.glob("*.npz")) if demo_dir.exists() else []

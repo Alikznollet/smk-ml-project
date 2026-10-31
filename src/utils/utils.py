@@ -44,7 +44,7 @@ def save_model(name: str, model: PPO, config: cfg.ExperimentConfig) -> str:
 
     # Define file paths.
     model_path = model_dir / "model"
-    config_path = model_dir / "config.json"
+    config_path = model_dir
 
     # Save all.
     model.save(str(model_path))
@@ -55,7 +55,7 @@ def save_model(name: str, model: PPO, config: cfg.ExperimentConfig) -> str:
 
 def load_config(name: str) -> cfg.ExperimentConfig:
     """Fetch the model's DNA so we can build its specific environment."""
-    config_path = cfg.MODELS_DIR / name / "config.json"
+    config_path = cfg.MODELS_DIR / name
     if not config_path.exists():
         print(f"\n[!] ERROR: Missing config file at {config_path}")
         sys.exit(1)

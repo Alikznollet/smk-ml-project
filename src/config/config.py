@@ -1,15 +1,18 @@
 import json
+import sys
+import ast
+import inspect
+import importlib
+import importlib.util
 from dataclasses import dataclass, asdict, field
 from pathlib import Path
-import importlib
+from functools import partial
+
 import questionary
-import inspect
 import gymnasium as gym
 import stable_retro
 from rich.console import Console
 from rich.table import Table
-from functools import partial
-import ast
 
 import src.wrappers.action_wrappers as actions
 import src.wrappers.obs_wrappers as observations
@@ -21,6 +24,18 @@ MODELS_DIR = (BASE_DIR.parent / "models").resolve()
 VIDEO_DIR = (BASE_DIR.parent / "videos").resolve()
 LOGS_DIR = (BASE_DIR.parent / "tensorboard-logs").resolve()
 MODELS_DIR.mkdir(parents=True, exist_ok=True)
+
+# Layout inside a model directory:
+#   <model_name>/config.json
+#   <model_name>/wrappers/observation.py        <- snapshot of the observation wrapper's module
+#   <model_name>/wrappers/action.py             <- snapshot of the action wrapper's module
+#   <model_name>/wrappers/rewards/reward_0.py   <- one snapshot per reward in the history
+#   <model_name>/wrappers/rewards/reward_1.py
+#   <model_name>/wrappers/manifest.json         <- class + kwargs (+ state/steps) for everything above
+WRAPPERS_SUBDIR = "wrappers"
+REWARDS_SUBDIR = "rewards"
+MANIFEST_NAME = "manifest.json"
+
 
 def get_wrapper_params(wrapper_cls: type[gym.Wrapper]) -> dict:
     """Returns a dict of {param_name: default_value} for a wrapper class."""
@@ -114,8 +129,9 @@ def prompt_wrapper_kwargs(wrapper_cls: type[gym.Wrapper]) -> dict:
 
     return custom_kwargs
 
-def get_and_select_wrapper(wrappers_script, wrapper_type: type[gym.Wrapper]) -> dict:
-    """Prompts the user for a wrapper and its parameters, returning a JSON-serializable dict."""
+
+def get_and_select_wrapper(wrappers_script, wrapper_type: type[gym.Wrapper]) -> tuple[str, dict]:
+    """Prompts the user for a wrapper and its parameters, returning a JSON-serializable tuple."""
     menu_choices = []
 
     for class_name, cls in inspect.getmembers(wrappers_script, inspect.isclass):
@@ -134,11 +150,8 @@ def get_and_select_wrapper(wrappers_script, wrapper_type: type[gym.Wrapper]) -> 
     wrapper_cls = str_to_class(wrapper_path)
     kwargs = prompt_wrapper_kwargs(wrapper_cls)
 
-    # Return a JSON-friendly dictionary that stores both the class path and custom kwargs
-    return {
-        "name": wrapper_path,
-        "kwargs": kwargs,
-    }
+    # Return a JSON-friendly pair that stores both the class path and custom kwargs
+    return wrapper_path, kwargs
 
 
 def choose_state():
@@ -173,23 +186,181 @@ HYPERPARAM_PRESETS = {
 }
 
 
+#
+# Spec helpers
+#
+# A "spec" is always a (class_path, kwargs) pair. JSON turns tuples into lists,
+# so everything coming from disk is normalised back through normalize_spec().
+#
+
+def normalize_spec(spec) -> tuple[str, dict]:
+    """Accepts (path, kwargs), [path, kwargs], {'name':..., 'kwargs':...} or a legacy path string."""
+    if isinstance(spec, str):
+        return spec, {}
+    if isinstance(spec, dict):
+        return spec["name"], dict(spec.get("kwargs", {}))
+    return spec[0], dict(spec[1])
+
+
+def restore_kwargs(cls: type, kwargs: dict) -> dict:
+    """JSON turns tuples into lists; use the class defaults to turn them back where needed."""
+    defaults = get_wrapper_params(cls)
+    restored = {}
+    for k, v in kwargs.items():
+        if isinstance(v, list) and isinstance(defaults.get(k), tuple):
+            v = tuple(v)
+        restored[k] = v
+    return restored
+
+
+def load_class_from_file(file_path: Path | str, class_name: str) -> type:
+    """Imports a backed-up wrapper module from disk and returns the requested class from it."""
+    file_path = Path(file_path).resolve()
+    module_name = f"_wrapper_snapshot_{abs(hash(str(file_path)))}"
+
+    if module_name in sys.modules:
+        return getattr(sys.modules[module_name], class_name)
+
+    spec = importlib.util.spec_from_file_location(module_name, file_path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[module_name] = module  # needed so dataclasses / inspect inside the module work
+    try:
+        spec.loader.exec_module(module)
+    except Exception:
+        sys.modules.pop(module_name, None)
+        raise
+    return getattr(module, class_name)
+
+
+def wrapper_relpath(role: str, index: int | None = None) -> Path:
+    """Where (relative to <model>/wrappers) the snapshot for a given wrapper lives."""
+    if role == "reward":
+        return Path(REWARDS_SUBDIR) / f"reward_{index}.py"
+    return Path(f"{role}.py")  # "observation" -> observation.py, "action" -> action.py
+
+
 @dataclass
 class ExperimentConfig:
-    # Each entry can be {"name": "module.Class", "kwargs": {...}} or a legacy "module.Class" string
-    wrappers: list[dict | str]
-    total_timesteps_trained: int = 0
+    observation_wrapper: tuple[str, dict]
+    action_wrapper: tuple[str, dict]
     n_framestack: int = 1
     n_frameskip: int = 1
+
+    total_timesteps_trained: int = 0
     hyperparams: dict = field(default_factory=dict)
 
     # History of states, rewards and the amount of steps spent on them.
+    # Each entry: {"reward": (class_path, kwargs), "state": str, "steps": int}
     history: list[dict] = field(default_factory=list)
 
-    def get_wrappers(self) -> list[partial]:
-        return [spec_to_callable(w) for w in self.wrappers]
+    def __post_init__(self):
+        # Not a dataclass field, so it never ends up in config.json.
+        # When set (by load()), wrappers are rebuilt from the backed-up code instead of live src/.
+        self._snapshot_dir: Path | None = None
 
-    def get_reward(self) -> partial:
-        return spec_to_callable(self.history[-1]["reward"])
+        self.observation_wrapper = normalize_spec(self.observation_wrapper)
+        self.action_wrapper = normalize_spec(self.action_wrapper)
+        for entry in self.history:
+            entry["reward"] = normalize_spec(entry["reward"])
+
+    #
+    # Backups
+    #
+
+    def _save_wrapper_code(self, model_dir: Path | str) -> None:
+        """
+        Snapshots every wrapper used by this experiment under <model_dir>/wrappers and
+        (re)writes manifest.json with the class path and kwargs of each one.
+
+        Snapshot files are write-once: if a file already exists it is the code the model
+        was actually trained with, so it is never overwritten by later (edited) src code.
+        """
+        wrappers_dir = Path(model_dir) / WRAPPERS_SUBDIR
+        (wrappers_dir / REWARDS_SUBDIR).mkdir(parents=True, exist_ok=True)
+
+        manifest = {
+            "observation": self._save_single_wrapper(self.observation_wrapper, wrappers_dir, "observation"),
+            "action": self._save_single_wrapper(self.action_wrapper, wrappers_dir, "action"),
+            "rewards": [],
+        }
+
+        for i, entry in enumerate(self.history):
+            info = self._save_single_wrapper(entry["reward"], wrappers_dir, "reward", index=i)
+            info["index"] = i
+            info["state"] = entry.get("state")
+            info["steps"] = entry.get("steps", 0)
+            manifest["rewards"].append(info)
+
+        with open(wrappers_dir / MANIFEST_NAME, "w") as f:
+            json.dump(manifest, f, indent=4, default=str)
+
+    def _save_single_wrapper(
+        self, spec: tuple[str, dict], wrappers_dir: Path, role: str, index: int | None = None
+    ) -> dict:
+        """Writes the wrapper's whole module to disk (once) and returns its manifest entry."""
+        class_path, kwargs = normalize_spec(spec)
+        class_name = class_path.rsplit(".", 1)[1]
+        rel = wrapper_relpath(role, index)
+        dest = wrappers_dir / rel
+
+        if not dest.exists():
+            try:
+                wrapper_cls = str_to_class(class_path)
+                module = sys.modules[wrapper_cls.__module__]
+                # Whole module, not just the class: keeps its imports and helper functions,
+                # so the backup can be imported on its own later.
+                source = inspect.getsource(module)
+                with open(dest, "w") as f:
+                    f.write(f"# Auto-backed up from {wrapper_cls.__module__} (class {class_name})\n")
+                    f.write(f"# kwargs used: {kwargs}\n\n")
+                    f.write(source)
+            except Exception as e:
+                print(f"[Warning] Could not backup source for {class_path}: {e}")
+
+        return {
+            "file": rel.as_posix(),
+            "class_path": class_path,
+            "class_name": class_name,
+            "kwargs": kwargs,
+        }
+
+    def _snapshot_file(self, role: str, index: int | None = None) -> Path | None:
+        if self._snapshot_dir is None:
+            return None
+        path = self._snapshot_dir / WRAPPERS_SUBDIR / wrapper_relpath(role, index)
+        return path if path.exists() else None
+
+    def _resolve(self, spec: tuple[str, dict], role: str, index: int | None = None) -> partial:
+        """Builds partial(cls, **kwargs), preferring the backed-up code when available."""
+        class_path, kwargs = normalize_spec(spec)
+        snapshot = self._snapshot_file(role, index)
+
+        if snapshot is not None:
+            cls = load_class_from_file(snapshot, class_path.rsplit(".", 1)[1])
+        else:
+            cls = str_to_class(class_path)
+
+        return partial(cls, **restore_kwargs(cls, kwargs))
+
+    @staticmethod
+    def load_manifest(model_dir: Path | str) -> dict:
+        """Reads <model_dir>/wrappers/manifest.json: every saved wrapper with its kwargs."""
+        with open(Path(model_dir) / WRAPPERS_SUBDIR / MANIFEST_NAME) as f:
+            return json.load(f)
+
+    #
+    # Accessors
+    #
+
+    def get_wrappers(self) -> list[partial]:
+        return [
+            self._resolve(self.observation_wrapper, "observation"),
+            self._resolve(self.action_wrapper, "action"),
+        ]
+
+    def get_reward(self, index: int = -1) -> partial:
+        index = index % len(self.history)
+        return self._resolve(self.history[index]["reward"], "reward", index)
 
     def get_state(self):
         return self.history[-1]["state"]
@@ -200,21 +371,18 @@ class ExperimentConfig:
             console = Console()
             table = Table(title="Training Reward History", show_header=True, header_style="bold magenta")
 
+            table.add_column("#", justify="right")
             table.add_column("Reward Wrapper", style="cyan")
             table.add_column("Parameters", style="yellow")
             table.add_column("State", style="blue")
             table.add_column("Steps Trained", justify="right", style="green")
 
-            for entry in self.history:
-                reward_spec = entry["reward"]
-                if isinstance(reward_spec, dict):
-                    wrapper_name = reward_spec["name"].split(".")[-1]
-                    params_str = ", ".join(f"{k}={v}" for k, v in reward_spec.get("kwargs", {}).items()) or "defaults"
-                else:
-                    wrapper_name = reward_spec.split(".")[-1]
-                    params_str = "defaults"
+            for i, entry in enumerate(self.history):
+                class_path, kwargs = normalize_spec(entry["reward"])
+                wrapper_name = class_path.split(".")[-1]
+                params_str = ", ".join(f"{k}={v}" for k, v in kwargs.items()) or "defaults"
 
-                table.add_row(wrapper_name, params_str, entry.get("state", "-"), f"{entry['steps']:,}")
+                table.add_row(str(i), wrapper_name, params_str, entry.get("state", "-"), f"{entry['steps']:,}")
 
             console.print(table)
             print()
@@ -245,7 +413,7 @@ class ExperimentConfig:
         self.total_timesteps_trained += steps
         self.history[-1]["steps"] += steps
 
-    def get_environment(self, render_mode: str | None = None, custom_state = None):
+    def get_environment(self, render_mode: str | None = None, custom_state=None):
         """Initializes the Super Mario Kart environment with configured wrappers and parameters."""
         data_dir = (BASE_DIR.parent / "data").resolve()
         stable_retro.data.Integrations.add_custom_path(str(data_dir))
@@ -268,16 +436,42 @@ class ExperimentConfig:
 
         return env
 
-    def save(self, filepath: Path | str) -> None:
-        with open(filepath, "w") as f:
+    #
+    # Persistence
+    #
+
+    def save(self, dir: Path | str) -> None:
+        """Writes config.json plus the wrapper backups into the model directory `dir`."""
+        dir = Path(dir)
+        dir.mkdir(parents=True, exist_ok=True)
+
+        with open(dir / "config.json", "w") as f:
             json.dump(asdict(self), f, indent=4)
 
+        # Now save the individual wrappers (+ manifest with their kwargs)
+        self._save_wrapper_code(dir)
+
     @classmethod
-    def load(cls, filepath: Path | str) -> "ExperimentConfig":
+    def load(cls, filepath: Path | str, use_snapshots: bool = True) -> "ExperimentConfig":
+        """
+        Loads a config from a model directory or its config.json.
+
+        With use_snapshots=True (default) wrappers are rebuilt from the code saved in
+        <model_dir>/wrappers, so editing src/ afterwards doesn't change old experiments.
+        Rewards added after loading (no snapshot yet) fall back to the live src code.
+        Pass use_snapshots=False to deliberately run the current src code instead.
+        """
+        filepath = Path(filepath)
+        if filepath.is_dir():
+            filepath = filepath / "config.json"
+
         with open(filepath, "r") as f:
             data = json.load(f)
 
-        return cls(**data)
+        config = cls(**data)
+        if use_snapshots:
+            config._snapshot_dir = filepath.parent
+        return config
 
     @classmethod
     def build(cls) -> "ExperimentConfig":
@@ -305,7 +499,8 @@ class ExperimentConfig:
         )
 
         return cls(
-            [action, obs],
+            observation_wrapper=obs,
+            action_wrapper=action,
             hyperparams=HYPERPARAM_PRESETS[hyperparams],
             n_framestack=n_framestack,
             n_frameskip=n_frameskip
@@ -325,10 +520,9 @@ def str_to_class(class_path: str) -> type:
     return getattr(module, class_name)
 
 
-def spec_to_callable(spec: dict | str) -> partial | type:
-    """Converts either a {'name': ..., 'kwargs': ...} dict or a legacy class path string into a callable."""
-    if isinstance(spec, dict):
-        cls = str_to_class(spec["name"])
-        kwargs = spec.get("kwargs", {})
-        return partial(cls, **kwargs)
+def spec_to_callable(spec: tuple | list | str) -> partial | type:
+    """Converts a (path, kwargs) pair (tuple or list) or a legacy class path string into a callable, using live src code."""
+    if isinstance(spec, (tuple, list)):
+        cls = str_to_class(spec[0])
+        return partial(cls, **restore_kwargs(cls, spec[1]))
     return str_to_class(spec)
