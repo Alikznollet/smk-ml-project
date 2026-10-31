@@ -6,7 +6,7 @@ from src.utils import utils
 
 def train_model(model_name: str, model: PPO, config: cfg.ExperimentConfig, env, timesteps: int) -> None:
     # First of all write the current config.json
-    config.save(cfg.MODELS_DIR / model_name / "config.json")
+    config.save(cfg.MODELS_DIR / model_name)
 
     checkpoint_dir = cfg.MODELS_DIR / model_name / "checkpoints"
     checkpoint_callback = CheckpointCallback(
