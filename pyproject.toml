@@ -21,6 +21,7 @@ dependencies = [
     "dearpygui>=2.3.1",
     "mss>=10.2.0",
     "imageio-ffmpeg>=0.6.0",
+    "sounddevice>=0.5.6",
 ]
 
 [project.scripts]

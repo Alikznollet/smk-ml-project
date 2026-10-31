@@ -17,6 +17,7 @@ class SkipFrame(gym.Wrapper):
 
         # We will keep track of a buffer of all skipped frames.
         skipped_frames = []
+        skipped_audio = []
         
         # Hold the exact same button down for 'skip' frames
         for _ in range(self._skip):
@@ -26,6 +27,7 @@ class SkipFrame(gym.Wrapper):
             # Grab the screen and save it.
             try:
                 skipped_frames.append(self.env.unwrapped.get_screen())
+                skipped_audio.append(self.env.unwrapped.em.get_audio())
             except Exception:
                 pass
 
@@ -33,6 +35,7 @@ class SkipFrame(gym.Wrapper):
                 break
 
         info["skipped_frames"] = skipped_frames
+        info["skipped_audio"] = skipped_audio
                 
         # Return the final observation, but the SUM of all the rewards we earned
         return obs, total_reward, terminated, truncated, info
