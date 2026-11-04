@@ -5,6 +5,12 @@ from stable_baselines3 import PPO
 from stable_baselines3.common.logger import configure
 import multiprocessing
 from enum import Enum
+import subprocess
+import webbrowser
+import time
+import os
+from pathlib import Path
+import multiprocessing as mp
 
 from src.modes import evaluate, play, train
 from src.config import config as cfg
@@ -16,111 +22,138 @@ class ProcessType(str, Enum):
     PLAY = "PLAY"
     EXIT = "EXIT"
 
-def choose_state():
-    data_dir = (cfg.BASE_DIR.parent / "data").resolve()
-    stable_retro.data.Integrations.add_custom_path(str(data_dir))
-    states = stable_retro.data.list_states(
-        "SuperMarioKart-Snes",
-        inttype=stable_retro.data.Integrations.CUSTOM,
-    )
+def start_tensorboard(log_dir: str | Path, port: int = 6006):
+    """Spawns TensorBoard in the background and opens the browser."""
+    url = f"http://localhost:{port}"
+    print(f"[SYSTEM] Booting TensorBoard on {url} ...")
+    try:
+        # Popen runs the process in the background without blocking Python
+        subprocess.Popen(
+            ["tensorboard", "--logdir", str(log_dir), "--port", str(port), "--reload_interval", "15"],
+            stdout=subprocess.DEVNULL, 
+            stderr=subprocess.DEVNULL
+        )
+        # Give the server 2 seconds to spin up before opening the browser
+        time.sleep(2)
 
-    chosen_state = questionary.select(
-        "Choose a starting state.",
-        choices=states,
-    ).ask()
-    return chosen_state
+        # Try to open natively or via pwsh
+        if "WSL_DISTRO_NAME" in os.environ:
+            # We are in WSL: Ask Windows PowerShell to open the URL
+            subprocess.run(["powershell.exe", "-Command", f"Start-Process '{url}'"])
+        else:
+            # We are on a native OS: Use the standard Python library
+            webbrowser.open(url)
 
+    except FileNotFoundError:
+        print("[Warning] TensorBoard is not installed or not in PATH. Skipping.")
+    except Exception as e:
+        print(f"[Warning] Could not start TensorBoard: {e}")
 
 def main():
-    print("=" * 50)
-    print("      SUPER MARIO KART - RL PIPELINE")
-    print("=" * 50)
+    start_tensorboard(cfg.MODELS_DIR)
 
-    # Prompt the user what they want to do.
-    process_type = questionary.select(
-        "What would you like to do?",
-        choices=[
-            questionary.Choice(title="Train", value=ProcessType.TRAIN),
-            questionary.Choice(title="Evaluate", value=ProcessType.EVALUATE),
-            questionary.Choice(title="Play", value=ProcessType.PLAY),
-            questionary.Choice(title="Exit", value=ProcessType.EXIT)
-        ]
-    ).ask()
+    while True:
+        print()
+        print("=" * 50)
+        print("      SUPER MARIO KART - RL PIPELINE")
+        print("=" * 50)
 
-    match process_type:
-        case ProcessType.EXIT:
-            sys.exit(0)
-        
-        case ProcessType.TRAIN:
-            new: bool = questionary.select("Do you want to train a NEW model?", 
-                choices=[
-                    questionary.Choice(title="Yes", value=True),
-                    questionary.Choice(title="No", value=False)
-                ]
-            ).ask() # We do it this way as to not have to leave the arrow keys.
+        # Prompt the user what they want to do.
+        process_type = questionary.select(
+            "What would you like to do?",
+            choices=[
+                questionary.Choice(title="Train", value=ProcessType.TRAIN),
+                questionary.Choice(title="Evaluate", value=ProcessType.EVALUATE),
+                questionary.Choice(title="Play", value=ProcessType.PLAY),
+                questionary.Choice(title="Exit", value=ProcessType.EXIT)
+            ]
+        ).ask()            
 
-            # We'll ask the user how many cores to use.
-            max_cores = multiprocessing.cpu_count()
-            recommended = max(1, max_cores - 2) # Leave at least 2 cores alive.
+        try:
+            match process_type:
+                case None | ProcessType.EXIT:
+                    print("[SYSTEM] Shutting Down...")
+                    break
+                
+                case ProcessType.TRAIN:
+                    new: bool = questionary.select("Do you want to train a NEW model?", 
+                        choices=[
+                            questionary.Choice(title="Yes", value=True),
+                            questionary.Choice(title="No", value=False)
+                        ]
+                    ).ask() # We do it this way as to not have to leave the arrow keys.
 
-            num_envs = int(questionary.text(
-                f"How many parallel environments? (Max: {max_cores}, Recommended: {recommended})",
-                default=str(recommended),
-                validate=lambda text: text.isdigit() and 1 <= int(text) <= max_cores
-            ).ask())
+                    # We'll ask the user how many cores to use.
+                    max_cores = multiprocessing.cpu_count()
+                    recommended = max(1, max_cores - 2) # Leave at least 2 cores alive.
 
-            # If we want a new model we'll first build the config, then 
-            model_name: str
-            config: cfg.ExperimentConfig
-            env: stable_retro.RetroEnv
-            model: PPO
-            if new:
-                config = cfg.ExperimentConfig.build()
-                config.set_reward_and_state()
-                env = utils.build_vectorized_env(config=config, num_envs=num_envs)
+                    num_envs = int(questionary.text(
+                        f"How many parallel environments? (Max: {max_cores}, Recommended: {recommended})",
+                        default=str(recommended),
+                        validate=lambda text: text.isdigit() and 1 <= int(text) <= max_cores
+                    ).ask())
 
-                model_name = (questionary.text(
-                    "What do you want to call the model?",
-                ).ask()).strip()
+                    # If we want a new model we'll first build the config, then 
+                    model_name: str
+                    config: cfg.ExperimentConfig
+                    env: stable_retro.RetroEnv
+                    model: PPO
+                    if new:
+                        config = cfg.ExperimentConfig.build()
+                        config.set_reward_and_state()
+                        env = utils.build_vectorized_env(config=config, num_envs=num_envs)
 
-                policy_type = utils.policy_for(env.observation_space)
-                optimal_device = "cpu" if policy_type == "MlpPolicy" else "auto"
-                model = PPO(policy=policy_type, env=env, device=optimal_device, verbose=1, **config.hyperparams)
-            else:
-                # Otherwise we grab the model name.
-                model_name = utils.choose_model()
-                config = utils.load_config(model_name)
-                config.set_reward_and_state()
-                env = utils.build_vectorized_env(config=config, num_envs=num_envs)
-                model = utils.load_model(model_name, env, config)
+                        model_name = (questionary.text(
+                            "What do you want to call the model?",
+                        ).ask()).strip()
 
-            # Add a logger to the model
-            model_log_path = str(cfg.MODELS_DIR / model_name / "logs")
-            logger = configure(model_log_path, ["stdout", "tensorboard"])
-            model.set_logger(logger=logger)
+                        policy_type = utils.policy_for(env.observation_space)
+                        optimal_device = "cpu" if policy_type == "MlpPolicy" else "auto"
+                        model = PPO(policy=policy_type, env=env, device=optimal_device, verbose=1, **config.hyperparams)
+                    else:
+                        # Otherwise we grab the model name.
+                        model_name = utils.choose_model()
+                        config = utils.load_config(model_name)
+                        config.set_reward_and_state()
+                        env = utils.build_vectorized_env(config=config, num_envs=num_envs)
+                        model = utils.load_model(model_name, env, config)
 
-            # Now get how much steps to continue training for.
-            timesteps = int(questionary.text(
-                "How many timesteps to train?", 
-                default="50000",
-                validate=lambda text: text.isdigit()
-            ).ask())
+                    # Add a logger to the model
+                    model_log_path = str(cfg.MODELS_DIR / model_name / "logs")
+                    logger = configure(model_log_path, ["stdout", "tensorboard"])
+                    model.set_logger(logger=logger)
 
-            # Actually train the model.
-            train.train_model(model_name, model, config, env, timesteps)
-        
-        case ProcessType.EVALUATE:
-            model_name = utils.choose_model()
-            config = utils.load_config(model_name)
+                    # Now get how much steps to continue training for.
+                    timesteps = int(questionary.text(
+                        "How many timesteps to train?", 
+                        default="50000",
+                        validate=lambda text: text.isdigit()
+                    ).ask())
 
-            state = choose_state() # Choose a custom state.
-            env = utils.build_vectorized_env(config, render_mode="rgb_array", custom_state=state) # Will trigger recording and live view.
-            model = utils.load_model(model_name, env, config)
+                    # Actually train the model.
+                    train.train_model(model_name, model, config, env, timesteps)
+                
+                case ProcessType.EVALUATE:
+                    model_name = utils.choose_model() # Prompt the model name.
+                    state_name = utils.choose_state()
+                    ctx = mp.get_context("spawn")
 
-            evaluate.evaluate_model(model_name, model, env)
+                    # Run the eval in a seperate process.
+                    p = ctx.Process(
+                        target=evaluate.evaluate_model,
+                        args=(model_name, state_name,)
+                    )
+                    p.start()
+                    p.join()
 
-        case ProcessType.PLAY:
-            play.play_manual()
+                case ProcessType.PLAY:
+                    play.play_manual()
+
+        except KeyboardInterrupt:
+            print("\n[SYSTEM] Task interrupted by user. Returning to Main Menu...")
+        except Exception as e:
+            print(f"\n[ERROR] The task crashed: {e}")
+            print("Returning to Main Menu...")
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

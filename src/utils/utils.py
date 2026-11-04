@@ -4,6 +4,7 @@ from stable_baselines3 import PPO
 from stable_baselines3.common.vec_env import SubprocVecEnv, VecTransposeImage, DummyVecEnv, VecFrameStack
 from stable_baselines3.common.monitor import Monitor
 import gymnasium as gym
+import stable_retro
 
 from src.config import config as cfg
 
@@ -58,7 +59,7 @@ def load_config(name: str) -> cfg.ExperimentConfig:
     config_path = cfg.MODELS_DIR / name
     if not config_path.exists():
         print(f"\n[!] ERROR: Missing config file at {config_path}")
-        sys.exit(1)
+        raise Exception
         
     return cfg.ExperimentConfig.load(config_path)
 
@@ -73,7 +74,7 @@ def load_model(name: str, env, config: cfg.ExperimentConfig) -> PPO:
         return PPO.load(best_path, env=env, **config.hyperparams)
     else:
         print(f"\n[!] ERROR: Missing model weights at {model_path}")
-        sys.exit(1)
+        raise Exception
 
 def policy_for(space) -> str:
     if isinstance(space, gym.spaces.Dict):
@@ -98,7 +99,7 @@ def choose_model() -> str:
     models = get_available_models()
     if len(models) == 0:
         print("[WARNING] No models found on disk.")
-        sys.exit(0)
+        raise Exception
 
     choices = []
     for m in models:
@@ -117,7 +118,21 @@ def choose_model() -> str:
 
     name = questionary.select("Choose a model", choices=choices).ask()
     if name is None:        # Ctrl-C
-        sys.exit(0)
+        raise Exception
 
     cfg.ExperimentConfig.print_notes(cfg.MODELS_DIR / name)
     return name
+
+def choose_state():
+    data_dir = (cfg.BASE_DIR.parent / "data").resolve()
+    stable_retro.data.Integrations.add_custom_path(str(data_dir))
+    states = stable_retro.data.list_states(
+        "SuperMarioKart-Snes",
+        inttype=stable_retro.data.Integrations.CUSTOM,
+    )
+
+    chosen_state = questionary.select(
+        "Choose a starting state.",
+        choices=states,
+    ).ask()
+    return chosen_state

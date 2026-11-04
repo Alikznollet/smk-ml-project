@@ -1,9 +1,18 @@
 import time
 import numpy as np
 from stable_baselines3 import PPO
-from src.rendering.dashboard import TelemetryDashboard, get_dashboard
 import torch
 import sounddevice as sd
+
+from src.rendering.dashboard import get_dashboard
+from src.utils import utils
+
+def load_model(model_name: str, state):
+    config = utils.load_config(model_name)
+    env = utils.build_vectorized_env(config, render_mode="rgb_array", custom_state=state) # Will trigger recording and live view.
+    model = utils.load_model(model_name, env, config) 
+
+    return config, model, env
 
 def get_action_lookup(env):
     """Retrieves the 12-dim action array list from SuperMarioKartActionWrapperV1."""
@@ -16,9 +25,11 @@ def get_action_lookup(env):
         curr = curr.env
     return getattr(curr, "_actions", None)
 
-def evaluate_model(model_name: str, model: PPO, env) -> None:
-    dashboard = None
+def evaluate_model(model_name: str, state_name: str) -> None:
+    dashboard = None    
     try:
+        config, model, env = load_model(model_name, state_name)
+
         print(f"[EVAL] Loading {model_name} for evaluation...")
         obs = env.reset()
 
@@ -100,6 +111,7 @@ def evaluate_model(model_name: str, model: PPO, env) -> None:
                     start_time = time.perf_counter()
 
                 # Safe texture and telemetry update
+                current_info["audio_chunk"] = audio_to_play[i]
                 dashboard.update(
                     obs=frame,
                     action=snes_action,

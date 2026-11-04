@@ -3,6 +3,10 @@ import numpy as np
 import dearpygui.dearpygui as dpg
 import datetime
 import imageio
+import wave
+import imageio_ffmpeg
+import os
+import subprocess
 import src.config.config as cfg
 from src.rendering.dpg_widget import DPGWidget
 
@@ -11,10 +15,14 @@ class RecorderWidget(DPGWidget):
         self.fps = fps
         self.is_recording = False
         self.writer = None
+        self.audio_writer = None
         
         # Safely format ISO time for Windows host compatibility and use .mp4
         safe_time = datetime.datetime.now().isoformat().replace(':', '-')
+
         self.out_path = cfg.VIDEO_DIR / f"{safe_time}.mp4"
+        self.temp_vid_path = cfg.VIDEO_DIR / f"temp_vid.mp4"
+        self.temp_audio_path = cfg.VIDEO_DIR / f"temp_audio.wav"
 
         # Set exact video dimensions (e.g., 256x224 scaled by 3 -> 768x672)
         self.export_w = frame_width * export_scale
@@ -40,16 +48,23 @@ class RecorderWidget(DPGWidget):
         if self.is_recording:
             # Use imageio with the H.264 codec to guarantee Discord/VS Code playback without lag
             self.writer = imageio.get_writer(
-                self.out_path, 
+                self.temp_vid_path, 
                 fps=self.fps, 
                 codec='libx264',
                 quality=8,
                 macro_block_size=None
             )
+
+            self.audio_writer = wave.open(str(self.temp_audio_path), "wb")
+            self.audio_writer.setnchannels(2)
+            self.audio_writer.setsampwidth(2)
+            self.audio_writer.setframerate(32000)
+
             dpg.configure_item(self.btn_tag, label="Stop Recording")
             dpg.set_value(self.status_tag, f"Status: RECORDING to {self.out_path.name}")
             dpg.configure_item(self.status_tag, color=(250, 50, 50))
         else:
+            dpg.set_value(self.status_tag, f"Status: SAVING (Please wait)...")
             self._close_writer()
             dpg.configure_item(self.btn_tag, label="Start Recording")
             dpg.set_value(self.status_tag, f"Status: SAVED {self.out_path.name}")
@@ -115,21 +130,39 @@ class RecorderWidget(DPGWidget):
             if frame.dtype != np.uint8:
                 frame = (frame * 255).astype(np.uint8) if frame.max() <= 1.0 else frame.astype(np.uint8)
                 
-            # 2. Upscale the game feed FIRST so the controller graphics draw at HD resolution
-            # Note: No cvtColor RGB2BGR needed! imageio expects native RGB.
             upscaled = cv2.resize(frame, (self.export_w, self.export_h), interpolation=cv2.INTER_NEAREST)
-            
-            # 3. Burn the translucent controller directly onto the upscaled feed
             final_frame = self._draw_controller_overlay(upscaled, action)
-            
-            # 4. Write the frame to the video file using append_data
             self.writer.append_data(final_frame)
 
+            if self.audio_writer is not None and info["audio_chunk"] is not None:
+                self.audio_writer.writeframes(info["audio_chunk"].tobytes())
+
     def _close_writer(self):
+        # Safely close both temporary files
         if self.writer is not None:
-            # imageio uses .close() instead of cv2's .release()
             self.writer.close()
             self.writer = None
+            
+        if self.audio_writer is not None:
+            self.audio_writer.close()
+            self.audio_writer = None
+
+        # Mux them together instantly using the bundled FFmpeg
+        if self.temp_vid_path.exists() and self.temp_audio_path.exists():
+            ffmpeg_exe = imageio_ffmpeg.get_ffmpeg_exe()
+            
+            subprocess.run([
+                ffmpeg_exe, '-y',
+                '-i', str(self.temp_vid_path),
+                '-i', str(self.temp_audio_path),
+                '-c:v', 'copy',       # Do not re-encode video (instant copy)
+                '-c:a', 'aac',        # Compress WAV to AAC for Discord/MP4 compatibility
+                str(self.out_path)
+            ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            
+            # Clean up the massive temporary files
+            os.remove(self.temp_vid_path)
+            os.remove(self.temp_audio_path)
 
     def close(self):
         self._close_writer()
