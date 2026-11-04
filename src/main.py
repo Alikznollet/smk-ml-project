@@ -68,6 +68,10 @@ def main():
                 model_name = (questionary.text(
                     "What do you want to call the model?",
                 ).ask()).strip()
+                if "policy_kwargs" not in config.hyperparams:
+                    config.hyperparams["policy_kwargs"] = {}
+                config.hyperparams["policy_kwargs"]["share_features_extractor"] = False
+                config.hyperparams["policy_kwargs"]["net_arch"] = {"pi": [256, 256], "vf": [256, 256]}
                 model = PPO(utils.policy_for(env.observation_space), env, verbose=1, **config.hyperparams)
             else:
                 # Otherwise we grab the model name.

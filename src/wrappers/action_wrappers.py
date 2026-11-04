@@ -80,6 +80,7 @@ class SMKTimeTrialActionWrapperV1(gym.ActionWrapper):
     """
     Optimized Action Wrapper specifically for SNES Mario Kart Time Trials.
     Uses a Tuple for strict immutability and O(1) reference lookups.
+    Agent must now explicitly choose to press "B" to accelerate.
     """
     BUTTONS = ["B", "Y", "SELECT", "START", "UP", "DOWN", "LEFT", "RIGHT", "A", "X", "L", "R"]
 
@@ -90,6 +91,7 @@ class SMKTimeTrialActionWrapperV1(gym.ActionWrapper):
         # Converted to a tuple for immutability
         self._actions = tuple(self._create_time_trial_actions())
         
+        # Action space is still Discrete, but now size is 12 instead of 6
         self.action_space = gym.spaces.Discrete(len(self._actions))
 
     def _create_action(self, *pressed_buttons):
@@ -98,20 +100,63 @@ class SMKTimeTrialActionWrapperV1(gym.ActionWrapper):
             if btn in self.btn_idx:
                 action[self.btn_idx[btn]] = 1
                 
-        action[self.btn_idx["B"]] = 1 # Always accelerate
+        # Removed: action[self.btn_idx["B"]] = 1 
         return action
 
     def _create_time_trial_actions(self):
-        # Yielding or returning a list here is fine, the __init__ converts it to a tuple
         return [
-            self._create_action(),                        
-            self._create_action("LEFT"),                  
-            self._create_action("RIGHT"),                 
-            self._create_action("R", "LEFT"),             
-            self._create_action("R", "RIGHT"),            
-            self._create_action("R"),                     
+            # --- NON-ACCELERATING ACTIONS ---
+            self._create_action(),                        # 0: Coasting / No-op
+            self._create_action("LEFT"),                  # 1: Steer Left
+            self._create_action("RIGHT"),                 # 2: Steer Right
+            self._create_action("R", "LEFT"),             # 3: Hop Left
+            self._create_action("R", "RIGHT"),            # 4: Hop Right
+            self._create_action("R"),                     # 5: Hop Straight
+            
+            # --- ACCELERATING ACTIONS ---
+            self._create_action("B"),                     # 6: Accelerate Straight
+            self._create_action("B", "LEFT"),             # 7: Accelerate + Steer Left
+            self._create_action("B", "RIGHT"),            # 8: Accelerate + Steer Right
+            self._create_action("B", "R", "LEFT"),        # 9: Accelerate + Drift Left
+            self._create_action("B", "R", "RIGHT"),       # 10: Accelerate + Drift Right
+            self._create_action("B", "R"),                # 11: Accelerate + Hop Straight
         ]
+
 
     def action(self, action_idx):
         # O(1) tuple lookup returning a reference to the existing np array
+        return self._actions[action_idx]
+
+class AlwaysAccelerateActionWrapper(gym.ActionWrapper):
+    """
+    Optimized for Time Trials. The 'B' (Accelerate) button is permanently held down.
+    The agent only chooses how to steer and when to hop/drift.
+    """
+    BUTTONS = ["B", "Y", "SELECT", "START", "UP", "DOWN", "LEFT", "RIGHT", "A", "X", "L", "R"]
+
+    def __init__(self, env):
+        super().__init__(env)
+        self.btn_idx = {btn: i for i, btn in enumerate(self.BUTTONS)}
+        
+        self._actions = [
+            self._create_action(),             # 0: Drive Straight (B is auto-added)
+            self._create_action("LEFT"),       # 1: Steer Left
+            self._create_action("RIGHT"),      # 2: Steer Right
+            self._create_action("R"),          # 3: Hop Straight
+            self._create_action("R", "LEFT"),  # 4: Drift/Hop Left
+            self._create_action("R", "RIGHT"), # 5: Drift/Hop Right
+        ]
+        
+        self.action_space = gym.spaces.Discrete(len(self._actions))
+
+    def _create_action(self, *pressed_buttons):
+        action = np.zeros(12, dtype=np.int8)
+        # 1. ALWAYS press B
+        action[self.btn_idx["B"]] = 1 
+        # 2. Add the agent's chosen steering/hopping
+        for btn in pressed_buttons:
+            action[self.btn_idx[btn]] = 1
+        return action
+
+    def action(self, action_idx):
         return self._actions[action_idx]
