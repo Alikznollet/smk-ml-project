@@ -135,7 +135,7 @@ def main():
                 
                 case ProcessType.EVALUATE:
                     model_name = utils.choose_model() # Prompt the model name.
-                    state_name = utils.choose_state()
+                    state_name = cfg.choose_single_state()
                     ctx = mp.get_context("spawn")
 
                     # Run the eval in a seperate process.

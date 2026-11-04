@@ -9,6 +9,7 @@ import numpy as np
 # Assuming you imported the DPG Dashboard and Widgets from the previous step
 from src.rendering.dashboard import get_dashboard
 import src.config.config as cfg
+from src.wrappers.termination_wrappers import RaceTerminationWrapper
 
 def get_dpg_action(num_players: int = 1):
 	"""Replaces pygame.key.get_pressed() to build your action array using DPG."""
@@ -28,16 +29,18 @@ def get_dpg_action(num_players: int = 1):
 	return action
 
 def play_manual(num_players: int = 1):
+	state = cfg.choose_single_state()
 	data_dir = (cfg.BASE_DIR.parent / "data").resolve()
 	stable_retro.data.Integrations.add_custom_path(str(data_dir))
 
-	env = stable_retro.make(
+	base_env = stable_retro.make(
 		game="SuperMarioKart-Snes",
 		inttype=stable_retro.data.Integrations.CUSTOM,
-		state=stable_retro.State.NONE,
+		state=state,
 		render_mode="rgb_array",
 		players=num_players,
 	)
+	env = RaceTerminationWrapper(base_env)
 
 	obs, info = env.reset()
 	h, w, _ = obs.shape
@@ -58,7 +61,7 @@ def play_manual(num_players: int = 1):
 
 		# 3. Handle Save State Event (Replaces pygame.KEYDOWN)
 		if dpg.is_key_pressed(dpg.mvKey_S):
-			state_data = env.em.get_state()
+			state_data = env.unwrapped.em.get_state()
 
 			# Note: questionary will momentarily freeze the DPG window until you answer in the terminal.
 			# This is completely fine for a one-off save prompt!
