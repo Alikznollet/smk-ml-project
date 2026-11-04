@@ -112,14 +112,4 @@ class RaceTerminationWrapper(gym.Wrapper):
         if termination_reason is not None:
             info["termination_reason"] = termination_reason
 
-            print(
-                f"[TERMINATION DEBUG] "
-                f"reason={termination_reason} | "
-                f"frame={self._frames} | "
-                f"game_mode={game_mode} | "
-                f"lap={lap} | "
-                f"surface={surface} | "
-                f"bad_hits={self._bad}"
-            )
-
         return obs, reward, terminated, truncated, info
