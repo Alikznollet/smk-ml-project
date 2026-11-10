@@ -12,9 +12,10 @@ import os
 from pathlib import Path
 import multiprocessing as mp
 import numpy as np
+import gc
+
 from imitation.algorithms import bc
 from imitation.data import rollout
-
 from src.modes import evaluate, play, train
 from src.config import config as cfg
 from src.utils import utils
@@ -144,29 +145,45 @@ def main():
                         optimal_device = "cpu" if policy_type == "MlpPolicy" else "auto"
                         model = PPO(policy=policy_type, env=env, device=optimal_device, verbose=1, **config.hyperparams)
 
-                        print(f"\n[SYSTEM] Simulating teacher '{teacher_name}' to collect expert trajectories...")
-                        # Collect 50 episodes of expert gameplay (adjust min_episodes as needed)
-                        transitions = rollout.rollout(
-                            teacher_model,
-                            teacher_env,
-                            rollout.make_sample_until(min_timesteps=None, min_episodes=50),
-                            rng=np.random.default_rng()
-                        )
+                        chunks = 10
+                        episodes_per_chunk = 5
+                        epochs_per_chunk = 2 # Train a couple of epochs per chunk
 
-                        print("\n[SYSTEM] Pre-training student model via Behavioral Cloning (Imitation Learning)...")
-                        bc_trainer = bc.BC(
-                            observation_space=env.observation_space,
-                            action_space=env.action_space,
-                            demonstrations=transitions,
-                            policy=model.policy,
-                            rng=np.random.default_rng(),
-                            device=optimal_device
-                        )
-                        # Train for 10 epochs (adjust based on dataset size and performance needs)
-                        bc_trainer.train(n_epochs=10)
-                        print("[SYSTEM] Imitation Learning complete. Handing over to PPO...")
-                        
-                        teacher_env.close() # Free up resources
+                        print(f"\n[SYSTEM] Starting iterative simulation and IL pre-training ({chunks} chunks)...")
+
+                        for i in range(chunks):
+                            print(f"\n--- IL Chunk {i+1}/{chunks} ---")
+                            
+                            # 1. Collect a small batch of trajectories
+                            print("Simulating expert...")
+                            transitions = rollout.rollout(
+                                teacher_model,
+                                teacher_env,
+                                rollout.make_sample_until(min_timesteps=None, min_episodes=episodes_per_chunk),
+                                rng=np.random.default_rng()
+                            )
+
+                            # 2. Wrap the SAME student policy in a new BC trainer
+                            print("Training student on batch...")
+                            bc_trainer = bc.BC(
+                                observation_space=env.observation_space,
+                                action_space=env.action_space,
+                                demonstrations=transitions,
+                                policy=model.policy, # Crucial: Refers to the underlying PPO policy
+                                rng=np.random.default_rng(),
+                                device=optimal_device
+                            )
+                            
+                            # 3. Train on this chunk
+                            bc_trainer.train(n_epochs=epochs_per_chunk)
+
+                            # 4. Aggressively free up RAM before the next simulation
+                            del transitions
+                            del bc_trainer
+                            gc.collect()
+
+                        print("\n[SYSTEM] Imitation Learning complete. Handing over to PPO...")
+                        teacher_env.close()
 
                     # Add a logger to the model
                     model_log_path = str(cfg.MODELS_DIR / model_name / "logs")
