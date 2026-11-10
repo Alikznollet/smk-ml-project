@@ -130,8 +130,7 @@ def main():
                         print("\n[SYSTEM] --- STEP 1: Select the TEACHER ---")
                         teacher_name = utils.choose_model()
                         teacher_config = utils.load_config(teacher_name)
-                        teacher_config.set_reward_and_state()
-                        # Imitation learning works best if we collect rollouts sequentially or batched properly
+                        # Build the environment directly using the loaded config
                         teacher_env = utils.build_vectorized_env(config=teacher_config, num_envs=num_envs)
                         teacher_model = utils.load_model(teacher_name, teacher_env, teacher_config)
 
