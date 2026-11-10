@@ -11,6 +11,9 @@ import time
 import os
 from pathlib import Path
 import multiprocessing as mp
+import numpy as np
+from imitation.algorithms import bc
+from imitation.data import rollout
 
 from src.modes import evaluate, play, train
 from src.config import config as cfg
@@ -76,16 +79,21 @@ def main():
                     break
                 
                 case ProcessType.TRAIN:
-                    new: bool = questionary.select("Do you want to train a NEW model?", 
+                    train_mode = questionary.select(
+                        "How would you like to initialize the model?", 
                         choices=[
-                            questionary.Choice(title="Yes", value=True),
-                            questionary.Choice(title="No", value=False)
+                            questionary.Choice(title="Start a NEW model from scratch", value="NEW"),
+                            questionary.Choice(title="CONTINUE training an existing model", value="CONTINUE"),
+                            questionary.Choice(title="IMITATION LEARNING (Pre-train a new model from an expert)", value="IL")
                         ]
-                    ).ask() # We do it this way as to not have to leave the arrow keys.
+                    ).ask()
 
-                    # We'll ask the user how many cores to use.
+                    if not train_mode:
+                        continue # User cancelled
+
+                    # Ask user how many cores to use
                     max_cores = multiprocessing.cpu_count()
-                    recommended = max(1, max_cores - 2) # Leave at least 2 cores alive.
+                    recommended = max(1, max_cores - 2)
 
                     num_envs = int(questionary.text(
                         f"How many parallel environments? (Max: {max_cores}, Recommended: {recommended})",
@@ -98,25 +106,67 @@ def main():
                     config: cfg.ExperimentConfig
                     env: stable_retro.RetroEnv
                     model: PPO
-                    if new:
+
+                    if train_mode == "NEW":
                         config = cfg.ExperimentConfig.build()
                         config.set_reward_and_state()
                         env = utils.build_vectorized_env(config=config, num_envs=num_envs)
 
-                        model_name = (questionary.text(
-                            "What do you want to call the model?",
-                        ).ask()).strip()
+                        model_name = (questionary.text("What do you want to call the model?").ask()).strip()
 
                         policy_type = utils.policy_for(env.observation_space)
                         optimal_device = "cpu" if policy_type == "MlpPolicy" else "auto"
                         model = PPO(policy=policy_type, env=env, device=optimal_device, verbose=1, **config.hyperparams)
-                    else:
-                        # Otherwise we grab the model name.
+
+                    elif train_mode == "CONTINUE":
                         model_name = utils.choose_model()
                         config = utils.load_config(model_name)
                         config.set_reward_and_state()
                         env = utils.build_vectorized_env(config=config, num_envs=num_envs)
                         model = utils.load_model(model_name, env, config)
+
+                    elif train_mode == "IL":
+                        print("\n[SYSTEM] --- STEP 1: Select the TEACHER ---")
+                        teacher_name = utils.choose_model()
+                        teacher_config = utils.load_config(teacher_name)
+                        teacher_config.set_reward_and_state()
+                        # Imitation learning works best if we collect rollouts sequentially or batched properly
+                        teacher_env = utils.build_vectorized_env(config=teacher_config, num_envs=num_envs)
+                        teacher_model = utils.load_model(teacher_name, teacher_env, teacher_config)
+
+                        print("\n[SYSTEM] --- STEP 2: Configure the STUDENT ---")
+                        model_name = (questionary.text("What do you want to call the NEW student model?").ask()).strip()
+                        config = cfg.ExperimentConfig.build()
+                        config.set_reward_and_state()
+                        env = utils.build_vectorized_env(config=config, num_envs=num_envs)
+                        
+                        policy_type = utils.policy_for(env.observation_space)
+                        optimal_device = "cpu" if policy_type == "MlpPolicy" else "auto"
+                        model = PPO(policy=policy_type, env=env, device=optimal_device, verbose=1, **config.hyperparams)
+
+                        print(f"\n[SYSTEM] Simulating teacher '{teacher_name}' to collect expert trajectories...")
+                        # Collect 50 episodes of expert gameplay (adjust min_episodes as needed)
+                        transitions = rollout.rollout(
+                            teacher_model,
+                            teacher_env,
+                            rollout.make_sample_until(min_timesteps=None, min_episodes=50),
+                            rng=np.random.default_rng()
+                        )
+
+                        print("\n[SYSTEM] Pre-training student model via Behavioral Cloning (Imitation Learning)...")
+                        bc_trainer = bc.BC(
+                            observation_space=env.observation_space,
+                            action_space=env.action_space,
+                            demonstrations=transitions,
+                            policy=model.policy,
+                            rng=np.random.default_rng(),
+                            device=optimal_device
+                        )
+                        # Train for 10 epochs (adjust based on dataset size and performance needs)
+                        bc_trainer.train(n_epochs=10)
+                        print("[SYSTEM] Imitation Learning complete. Handing over to PPO...")
+                        
+                        teacher_env.close() # Free up resources
 
                     # Add a logger to the model
                     model_log_path = str(cfg.MODELS_DIR / model_name / "logs")
@@ -125,7 +175,7 @@ def main():
 
                     # Now get how much steps to continue training for.
                     timesteps = int(questionary.text(
-                        "How many timesteps to train?", 
+                        "How many RL timesteps to train?", 
                         default="50000",
                         validate=lambda text: text.isdigit()
                     ).ask())
