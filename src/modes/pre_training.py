@@ -58,8 +58,8 @@ def run_imitation_learning(num_envs: int):
     optimal_device = "cpu" if policy_type == "MlpPolicy" else "auto"
     model = PPO(policy=policy_type, env=env, device=optimal_device, verbose=1, **config.hyperparams)
 
-    chunks = 40
-    episodes_per_chunk = 1 
+    chunks = 40 # note: linearly scales with time.
+    episodes_per_chunk = 1 # if increased uses kwadratic memory.
     epochs = 10 # We will train for 10 epochs over the FULL dataset
 
     print(f"\n[SYSTEM] Simulating expert to gather data ({chunks} episodes total)...")
@@ -118,11 +118,10 @@ def run_imitation_learning(num_envs: int):
     bc_trainer = bc.BC(
         observation_space=env.observation_space,
         action_space=env.action_space,
-        demonstrations=flat_transitions,
+        demonstrations=mapped_transitions,
         policy=model.policy, 
         rng=np.random.default_rng(),
         device=optimal_device,
-        batch_size=128
     )
     
     # Train once on the full, shuffled dataset
