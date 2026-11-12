@@ -97,7 +97,8 @@ def main():
                     recommended = max(1, max_cores - 2)
 
                     num_envs = int(questionary.text(
-                        f"How many parallel environments? (Max: {max_cores}, Recommended: {recommended})",
+                        f"How many parallel environments? (Max: {max_cores}, Recommended: {recommended})\n"
+                        "note: Each thread will consume about 2 gb of ram, so choose wisely.",
                         default=str(recommended),
                         validate=lambda text: text.isdigit() and 1 <= int(text) <= max_cores
                     ).ask())
