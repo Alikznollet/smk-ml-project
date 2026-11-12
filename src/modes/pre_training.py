@@ -118,7 +118,7 @@ def run_imitation_learning(num_envs: int):
     bc_trainer = bc.BC(
         observation_space=env.observation_space,
         action_space=env.action_space,
-        demonstrations=mapped_transitions,
+        demonstrations=flat_transitions,
         policy=model.policy, 
         rng=np.random.default_rng(),
         device=optimal_device,
@@ -133,8 +133,8 @@ def run_imitation_learning(num_envs: int):
     # Now aggressively clean up before handing over to PPO
     del all_transitions
     del flat_transitions
-    del mapped_transitions
     del bc_trainer
+    del mapped_transitions
     gc.collect()
     
     teacher_env.close()
