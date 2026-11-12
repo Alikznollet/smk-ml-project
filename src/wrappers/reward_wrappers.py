@@ -5,35 +5,14 @@ import src.config.config as cfg
 
 from src.utils.track_geometry import TrackWaypoints
 from src.utils.rom_tables import load_ai_targets
-
-
-class DefaultRewardWrapper(gym.RewardWrapper):
-    """Environment Reward (scenario.json / Lua)"""
-
-    def reward(self, reward):
-        return reward
-
-
-class SpeedBonusRewardWrapper(gym.RewardWrapper):
-    """Environment Reward + Speed Bonus"""
-
-    CHOICES = {
-        "speed_scale": {
-            "0.005 (Subtle)": 0.005,
-            "0.01 (Default)": 0.01,
-            "0.02 (Aggressive)": 0.02,
-        }
-    }
-
-    def __init__(self, env, speed_scale: float = 0.01):
-        super().__init__(env)
-        self.speed_scale = speed_scale
-
-    def step(self, action):
-        obs, reward, terminated, truncated, info = self.env.step(action)
-        reward += self.speed_scale * info.get("kart1_speed", 0)
-        return obs, reward, terminated, truncated, info
-
+# Surface IDs are kept in this wrapper module so a model's snapshotted reward
+# implementation does not change when newer tracks introduce additional IDs.
+ROAD_SURFACE = 64
+SAND_SURFACE = 84
+WALL_SURFACE = 128
+FALL_SURFACE = 40
+VOID_SURFACE = 32
+DEEP_WATER_SURFACE = 34
 
 class CheckpointProgressRewardWrapper(gym.RewardWrapper):
     """Simple Checkpoint Progress + Time-Decaying Direction Reward"""
@@ -136,7 +115,7 @@ class CheckpointProgressRewardWrapper(gym.RewardWrapper):
     def reset(self, **kwargs):
         obs, info = self.env.reset(**kwargs)
         # Initialize highest_progress to the starting checkpoint so Frame 1 doesn't give a free reward!
-        self.highest_progress = self._progress(info) if info else None
+        self.highest_progress = None
         self.ticks_since_progress = 0
         return obs, info
 
@@ -166,136 +145,3 @@ class CheckpointProgressRewardWrapper(gym.RewardWrapper):
             info["TimeLimit.truncated"] = not terminated
 
         return obs, reward, terminated, truncated, info
-
-
-class MarioKartRewardWrapperV1(gym.RewardWrapper):
-    """V1 Reward Function (Strict Road & Fast-Fail Penalties)"""
-
-    CHOICES = {
-        "checkpoint_reward": [5.0, 10.0, 20.0],
-        "death_penalty": {
-            "5.0 (Gentle)": 5.0,
-            "10.0 (Moderate)": 10.0,
-            "20.0 (Strict - Default)": 20.0,
-        },
-        "wrong_way_penalty": {
-            "10.0 (Gentle)": 10.0,
-            "25.0 (Moderate)": 25.0,
-            "50.0 (Strict - Default)": 50.0,
-        },
-        "max_off_road_frames": {
-            "15 (0.25s - Strict Default)": 15,
-            "30 (0.5s - Forgiving)": 30,
-            "60 (1.0s - Allow Corner Cuts)": 60,
-        },
-        "max_lazy_frames": {
-            "60 (1.0s)": 60,
-            "120 (2.0s - Default)": 120,
-            "240 (4.0s)": 240,
-        },
-        "max_episode_frames": {
-            "3600 (1 minute)": 3600,
-            "7200 (2 minutes - Default)": 7200,
-            "10800 (3 minutes)": 10800,
-        },
-    }
-
-    def __init__(
-        self,
-        env,
-        checkpoint_reward: float = 10.0,
-        death_penalty: float = 20.0,
-        wrong_way_penalty: float = 50.0,
-        max_off_road_frames: int = 15,
-        max_lazy_frames: int = 120,
-        max_episode_frames: int = 7200,
-    ):
-        super().__init__(env)
-        self.checkpoint_reward = checkpoint_reward
-        self.death_penalty = death_penalty
-        self.wrong_way_penalty = wrong_way_penalty
-        self.max_off_road_frames = max_off_road_frames
-        self.max_lazy_frames = max_lazy_frames
-        self.max_episode_frames = max_episode_frames
-        self._reset_state()
-
-    def _reset_state(self):
-        self.highest_checkpoint_reached = None
-        self.current_lap = 0
-        self.total_frames = 0
-        self.frames_off_road = 0
-        self.frames_lazy = 0
-
-    def reset(self, **kwargs):
-        self._reset_state()
-        return self.env.reset(**kwargs)
-
-    def step(self, action):
-        obs, reward, terminated, truncated, info = self.env.step(action)
-        self.total_frames += 1
-
-        checkpoint = info.get("current_checkpoint", 0)
-        total_cps = max(info.get("totalCheckpoints", 12), 1)
-        lap = info.get("lap", 0)
-        is_reversed = info.get("isTurnedAround", 0)
-        speed = info.get("kart1_speed", 0)
-        surface = info.get("surface", 64)  # Default to Road
-
-        absolute_progress = (lap * total_cps) + checkpoint
-        custom_reward = 0.0
-
-        # Lock in the starting line on Frame 1
-        if self.highest_checkpoint_reached is None:
-            self.highest_checkpoint_reached = absolute_progress
-
-        # 1. DENSE REWARD: Only reward momentum if on the Road (64)!
-        if speed > 10 and surface == 64:
-            custom_reward += speed / 1000.0
-
-        # 2. THE WRONG WAY CHECK
-        if is_reversed > 0:
-            terminated = True
-            custom_reward -= self.wrong_way_penalty
-
-        # 3. THE CHECKPOINT CHECK
-        if absolute_progress > self.highest_checkpoint_reached:
-            self.highest_checkpoint_reached = absolute_progress
-            custom_reward += self.checkpoint_reward
-
-        # 4. THE SURFACE FAST-FAIL
-        if surface == 128:
-            # Hit a wall: Instant death.
-            terminated = True
-            custom_reward -= self.death_penalty
-        elif surface == 84:
-            # Hit the sand: Start the off-road death timer
-            self.frames_off_road += 1
-            custom_reward -= 0.1
-        else:
-            # Back on the road, reset the timer!
-            self.frames_off_road = 0
-
-        if self.frames_off_road > self.max_off_road_frames:
-            terminated = True
-            custom_reward -= self.death_penalty
-
-        # 5. THE LAZY TIMER (Anti-Pacifist Fix)
-        if self.total_frames > 300:
-            if speed < 100:
-                self.frames_lazy += 1
-            else:
-                self.frames_lazy = 0
-
-            if self.frames_lazy > self.max_lazy_frames:
-                terminated = True
-                custom_reward -= self.death_penalty
-
-        # 6. TIME LIMIT CHECK (Failsafe timeout -> truncated, not terminated)
-        if self.total_frames > self.max_episode_frames:
-            truncated = True
-            info["TimeLimit.truncated"] = not terminated
-
-        if terminated or truncated:
-            self._reset_state()
-
-        return obs, custom_reward, terminated, truncated, info

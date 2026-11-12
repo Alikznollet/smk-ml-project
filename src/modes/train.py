@@ -1,6 +1,8 @@
 from stable_baselines3 import PPO
 from stable_baselines3.common.callbacks import CheckpointCallback, EvalCallback
 
+from src.callbacks.track_logging import TrackLoggingCallback
+
 from src.config import config as cfg
 from src.utils import utils
 
@@ -15,9 +17,10 @@ def train_model(model_name: str, model: PPO, config: cfg.ExperimentConfig, env, 
         name_prefix="model",
     )
 
-    eval_env = utils.build_vectorized_env(config, num_envs=1)
+    eval_env = utils.build_vectorized_env(config, num_envs=1, state_mode="cycle")
     eval_callback = EvalCallback(
         eval_env=eval_env,
+        n_eval_episodes=len(config.get_states()),
         best_model_save_path=str(cfg.MODELS_DIR / model_name),
         log_path=str(cfg.MODELS_DIR / model_name / "logs"),
         eval_freq=max(10_000 // env.num_envs, 1), # Total comes to 10000 then.
@@ -25,11 +28,13 @@ def train_model(model_name: str, model: PPO, config: cfg.ExperimentConfig, env, 
         render=False
     )
 
+    track_logging_callback = TrackLoggingCallback()
+
     try:
         model.learn(
             total_timesteps=timesteps, 
             reset_num_timesteps=False, 
-            callback=[checkpoint_callback, eval_callback],
+            callback=[checkpoint_callback, eval_callback, track_logging_callback],
             progress_bar=True
         )
 

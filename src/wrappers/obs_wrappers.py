@@ -24,8 +24,9 @@ class RamFeatureExtractor:
 
     # variable -> value that maps to 1.0. Zero-centred, so a signed speed keeps its sign.
     SCALARS = {"kart1_speed": 1200.0, "item_box": 15.0, "coins": 10.0, "isTurnedAround": 1.0}
-    # surface ids: road, sand, wall. Anything else lands in the extra "other" slot.
-    SURFACES = (64, 84, 128)
+    # Known surface ids from the current integration; unknown values use the "other" slot.
+    # Keep this tuple in sync with termination_wrappers.py and reward_wrappers.py.
+    SURFACES = (64, 84, 128, 40, 32, 34)
     REQUIRED = ("surface", "kart1_direction", "kart1_X", "kart1_Y", "course", "current_checkpoint")
 
     def __init__(self, waypoints: TrackWaypoints, n_lookahead: int = 2, dist_cap: float = 256.0):
