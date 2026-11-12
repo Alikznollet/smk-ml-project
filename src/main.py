@@ -16,7 +16,7 @@ import gc
 
 from imitation.algorithms import bc
 from imitation.data import rollout
-from src.modes import evaluate, play, train
+from src.modes import evaluate, play, train, pre_training
 from src.config import config as cfg
 from src.utils import utils
 
