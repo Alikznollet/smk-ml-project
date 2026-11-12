@@ -1,17 +1,25 @@
-import sys
 import questionary
 from stable_baselines3 import PPO
 from stable_baselines3.common.vec_env import SubprocVecEnv, VecTransposeImage, DummyVecEnv, VecFrameStack
 from stable_baselines3.common.monitor import Monitor
 import gymnasium as gym
-import stable_retro
 
 from src.config import config as cfg
 
-def build_vectorized_env(config: cfg.ExperimentConfig, num_envs=1, render_mode=None, custom_state=None):
-    """Builds a multiprocess environment, applies transposes, and stacks frames."""
+def build_vectorized_env(
+    config: cfg.ExperimentConfig,
+    num_envs=1,
+    render_mode=None,
+    custom_state=None,
+    state_mode: str = "random",
+):
+    """Build vectorized environments with random/cycling track selection."""
     def make_env():
-        e = config.get_environment(render_mode=render_mode, custom_state=custom_state)
+        e = config.get_environment(
+            render_mode=render_mode,
+            custom_state=custom_state,
+            state_mode=state_mode,
+        )
         # Monitor is required for training/eval stats, but gets in the way of manual watching
         return e if render_mode else Monitor(e)
         
@@ -123,16 +131,3 @@ def choose_model() -> str:
     cfg.ExperimentConfig.print_notes(cfg.MODELS_DIR / name)
     return name
 
-def choose_state():
-    data_dir = (cfg.BASE_DIR.parent / "data").resolve()
-    stable_retro.data.Integrations.add_custom_path(str(data_dir))
-    states = stable_retro.data.list_states(
-        "SuperMarioKart-Snes",
-        inttype=stable_retro.data.Integrations.CUSTOM,
-    )
-
-    chosen_state = questionary.select(
-        "Choose a starting state.",
-        choices=states,
-    ).ask()
-    return chosen_state

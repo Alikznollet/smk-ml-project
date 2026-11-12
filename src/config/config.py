@@ -4,6 +4,7 @@ import ast
 import inspect
 import importlib
 import importlib.util
+import hashlib
 from dataclasses import dataclass, asdict, field
 from pathlib import Path
 from functools import partial
@@ -19,6 +20,7 @@ import src.wrappers.action_wrappers as actions
 import src.wrappers.obs_wrappers as observations
 import src.wrappers.reward_wrappers as rewards
 from src.wrappers.frameskip import SkipFrame
+from src.wrappers.state_wrappers import RandomStateWrapper
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 MODELS_DIR = (BASE_DIR.parent / "models").resolve()
@@ -29,18 +31,21 @@ MODELS_DIR.mkdir(parents=True, exist_ok=True)
 # Layout inside a model directory:
 #   <model_name>/config.json                    <- training settings only (frameskip, framestack, hyperparams, total steps)
 #   <model_name>/notes.md                       <- one commit-style line per note
-#   <model_name>/wrappers/manifest.json         <- SINGLE source of truth for wrappers: class path + kwargs of the
-#                                                  observation / action wrapper and every reward (+ its state / steps)
+#   <model_name>/wrappers/manifest.json         <- wrapper specs, track history, and data hashes
 #   <model_name>/wrappers/observation.py        <- snapshot of the observation wrapper's module
 #   <model_name>/wrappers/action.py             <- snapshot of the action wrapper's module
-#   <model_name>/wrappers/rewards/reward_0.py   <- one snapshot per reward in the history (index = position in manifest)
+#   <model_name>/wrappers/termination.py        <- snapshot of the episode-boundary wrapper's module
+#   <model_name>/wrappers/rewards/reward_0.py   <- one snapshot per reward in the history
 #   <model_name>/wrappers/rewards/reward_1.py
 WRAPPERS_SUBDIR = "wrappers"
 REWARDS_SUBDIR = "rewards"
 MANIFEST_NAME = "manifest.json"
 
 # Dataclass fields that live in the manifest instead of config.json
-MANIFEST_FIELDS = ("observation_wrapper", "action_wrapper", "history")
+MANIFEST_FIELDS = ("observation_wrapper", "action_wrapper", "termination_wrapper", "history")
+DEFAULT_TERMINATION_WRAPPER = ("src.wrappers.termination_wrappers.RaceTerminationWrapper", {})
+GAME_NAME = "SuperMarioKart-Snes"
+GAME_DATA_DIR = (BASE_DIR.parent / "data" / GAME_NAME).resolve()
 
 
 def get_wrapper_params(wrapper_cls: type[gym.Wrapper]) -> dict:
@@ -160,19 +165,86 @@ def get_and_select_wrapper(wrappers_script, wrapper_type: type[gym.Wrapper]) -> 
     return wrapper_path, kwargs
 
 
-def choose_state():
+def list_states() -> list[str]:
+    """Return the custom Super Mario Kart track states available in data/."""
     data_dir = (BASE_DIR.parent / "data").resolve()
     stable_retro.data.Integrations.add_custom_path(str(data_dir))
-    states = stable_retro.data.list_states(
-        "SuperMarioKart-Snes",
+    return sorted(str(state) for state in stable_retro.data.list_states(
+        GAME_NAME,
         inttype=stable_retro.data.Integrations.CUSTOM,
-    )
+    ))
 
-    chosen_state = questionary.select(
-        "Choose a starting state.",
+
+def choose_states() -> list[str]:
+    """Interactively select one or more tracks for a training run."""
+    states = list_states()
+    if not states:
+        raise RuntimeError(f"No {GAME_NAME} states were found in {(BASE_DIR.parent / 'data')}")
+    selected = questionary.checkbox(
+        "Choose one or more tracks for training (Space to toggle, Enter to confirm).",
         choices=states,
     ).ask()
-    return chosen_state
+    if selected is None:
+        raise KeyboardInterrupt
+    selected = list(dict.fromkeys(selected))
+    if not selected:
+        raise ValueError("Select at least one track before training.")
+    return selected
+
+
+def choose_single_state() -> str:
+    """Select one track for manual evaluation/playback."""
+    states = list_states()
+    if not states:
+        raise RuntimeError(f"No {GAME_NAME} states were found in {(BASE_DIR.parent / 'data')}")
+    selected = questionary.select("Choose a starting state.", choices=states).ask()
+    if selected is None:
+        raise KeyboardInterrupt
+    return str(selected)
+
+
+def normalize_states(value) -> list[str]:
+    """Normalize both the new list form and legacy single-state manifest values."""
+    if value is None:
+        return []
+    if isinstance(value, str):
+        return [value] if value else []
+    return list(dict.fromkeys(str(state) for state in value if state))
+
+
+def _state_file_path(state: str) -> Path:
+    filename = state if state.endswith(".state") else f"{state}.state"
+    return GAME_DATA_DIR / filename
+
+
+def hash_state_files(states: list[str]) -> dict[str, str | None]:
+    """Hash each selected savestate at the start of a training-history entry."""
+    hashes: dict[str, str | None] = {}
+    for state in states:
+        path = _state_file_path(state)
+        if not path.is_file():
+            hashes[state] = None
+            continue
+        digest = hashlib.sha256()
+        with path.open("rb") as file:
+            for chunk in iter(lambda: file.read(1024 * 1024), b""):
+                digest.update(chunk)
+        hashes[state] = digest.hexdigest()
+    return hashes
+
+
+def hash_data_directory() -> str | None:
+    """Hash the complete game integration directory for model provenance."""
+    if not GAME_DATA_DIR.is_dir():
+        return None
+    digest = hashlib.sha256()
+    for path in sorted(item for item in GAME_DATA_DIR.rglob("*") if item.is_file()):
+        digest.update(path.relative_to(GAME_DATA_DIR).as_posix().encode("utf-8"))
+        digest.update(b"\0")
+        with path.open("rb") as file:
+            for chunk in iter(lambda: file.read(1024 * 1024), b""):
+                digest.update(chunk)
+    return digest.hexdigest()
 
 
 HYPERPARAM_PRESETS = {
@@ -242,21 +314,24 @@ def wrapper_relpath(role: str, index: int | None = None) -> Path:
     """Where (relative to <model>/wrappers) the snapshot for a given wrapper lives."""
     if role == "reward":
         return Path(REWARDS_SUBDIR) / f"reward_{index}.py"
-    return Path(f"{role}.py")  # "observation" -> observation.py, "action" -> action.py
+    return Path(f"{role}.py")  # observation.py, action.py, termination.py
 
 
 @dataclass
 class ExperimentConfig:
     observation_wrapper: tuple[str, dict]
     action_wrapper: tuple[str, dict]
+    termination_wrapper: tuple[str, dict] = field(
+        default_factory=lambda: (DEFAULT_TERMINATION_WRAPPER[0], dict(DEFAULT_TERMINATION_WRAPPER[1]))
+    )
     n_framestack: int = 1
     n_frameskip: int = 1
 
     total_timesteps_trained: int = 0
     hyperparams: dict = field(default_factory=dict)
 
-    # History of states, rewards and the amount of steps spent on them.
-    # Each entry: {"reward": (class_path, kwargs), "state": str, "steps": int}
+    # History of selected track sets, rewards, provenance hashes, and training steps.
+    # Each entry: {"reward": (class_path, kwargs), "states": [str], "state_hashes": {}, "steps": int}
     history: list[dict] = field(default_factory=list)
 
     def __post_init__(self):
@@ -266,8 +341,17 @@ class ExperimentConfig:
 
         self.observation_wrapper = normalize_spec(self.observation_wrapper)
         self.action_wrapper = normalize_spec(self.action_wrapper)
+        self.termination_wrapper = normalize_spec(self.termination_wrapper)
         for entry in self.history:
             entry["reward"] = normalize_spec(entry["reward"])
+            # Backward compatibility for pre-track-randomization history entries.
+            if "states" not in entry:
+                entry["states"] = normalize_states(entry.get("state"))
+            else:
+                entry["states"] = normalize_states(entry["states"])
+            entry.pop("state", None)
+            entry.setdefault("state_hashes", {})
+            entry.setdefault("data_sha256", None)
 
     #
     # Backups
@@ -288,12 +372,16 @@ class ExperimentConfig:
         manifest = {
             "observation": self._save_single_wrapper(self.observation_wrapper, wrappers_dir, "observation"),
             "action": self._save_single_wrapper(self.action_wrapper, wrappers_dir, "action"),
+            "termination": self._save_single_wrapper(self.termination_wrapper, wrappers_dir, "termination"),
+            "data_sha256": hash_data_directory(),
             "rewards": [],
         }
 
         for i, entry in enumerate(self.history):
             info = self._save_single_wrapper(entry["reward"], wrappers_dir, "reward", index=i)
-            info["state"] = entry.get("state")
+            info["states"] = normalize_states(entry.get("states"))
+            info["state_hashes"] = dict(entry.get("state_hashes", {}))
+            info["data_sha256"] = entry.get("data_sha256")
             info["steps"] = entry.get("steps", 0)
             manifest["rewards"].append(info)
 
@@ -348,9 +436,23 @@ class ExperimentConfig:
 
     @staticmethod
     def load_manifest(model_dir: Path | str) -> dict:
-        """Reads <model_dir>/wrappers/manifest.json: every saved wrapper with its kwargs."""
+        """Read and migrate wrapper manifest fields from older project versions."""
         with open(Path(model_dir) / WRAPPERS_SUBDIR / MANIFEST_NAME) as f:
-            return json.load(f)
+            manifest = json.load(f)
+
+        # Models created before Python-side episode boundaries have no termination
+        # entry.  They now receive the current fixed wrapper and will snapshot it
+        # on their next save.
+        manifest.setdefault("termination", None)
+        for reward_entry in manifest.get("rewards", []):
+            if "states" not in reward_entry:
+                reward_entry["states"] = normalize_states(reward_entry.get("state"))
+            else:
+                reward_entry["states"] = normalize_states(reward_entry["states"])
+            reward_entry.pop("state", None)
+            reward_entry.setdefault("state_hashes", {})
+            reward_entry.setdefault("data_sha256", None)
+        return manifest
 
     #
     # Notes
@@ -368,7 +470,8 @@ class ExperimentConfig:
         if self.history:
             idx = len(self.history) - 1
             class_path, _ = normalize_spec(self.history[-1]["reward"])
-            context = f"#{idx} {class_path.split('.')[-1]} @ {self.history[-1].get('state', '-')}"
+            states = ", ".join(normalize_states(self.history[-1].get("states"))) or "no track"
+            context = f"#{idx} {class_path.split('.')[-1]} @ {states}"
         else:
             context = "no reward yet"
 
@@ -408,12 +511,21 @@ class ExperimentConfig:
             self._resolve(self.action_wrapper, "action"),
         ]
 
+    def get_termination_wrapper(self) -> partial:
+        return self._resolve(self.termination_wrapper, "termination")
+
     def get_reward(self, index: int = -1) -> partial:
         index = index % len(self.history)
         return self._resolve(self.history[index]["reward"], "reward", index)
 
-    def get_state(self):
-        return self.history[-1]["state"]
+    def get_states(self) -> list[str]:
+        """Return the list of tracks selected for the current reward-history entry."""
+        if not self.history:
+            raise ValueError("No training history exists; select a reward and track set first.")
+        states = normalize_states(self.history[-1].get("states"))
+        if not states:
+            raise ValueError("The current training history entry contains no track states.")
+        return states
 
     def set_reward_and_state(self) -> None:
         if len(self.history) > 0:
@@ -424,7 +536,7 @@ class ExperimentConfig:
             table.add_column("#", justify="right")
             table.add_column("Reward Wrapper", style="cyan")
             table.add_column("Parameters", style="yellow")
-            table.add_column("State", style="blue")
+            table.add_column("States", style="blue")
             table.add_column("Steps Trained", justify="right", style="green")
 
             for i, entry in enumerate(self.history):
@@ -432,16 +544,19 @@ class ExperimentConfig:
                 wrapper_name = class_path.split(".")[-1]
                 params_str = ", ".join(f"{k}={v}" for k, v in kwargs.items()) or "defaults"
 
-                table.add_row(str(i), wrapper_name, params_str, entry.get("state", "-"), f"{entry['steps']:,}")
+                states_text = ", ".join(normalize_states(entry.get("states"))) or "-"
+                table.add_row(str(i), wrapper_name, params_str, states_text, f"{entry['steps']:,}")
 
             console.print(table)
             print()
 
         reward = get_and_select_wrapper(rewards, gym.RewardWrapper)
-        state = choose_state()
+        states = choose_states()
         self.history.append({
             "reward": reward,
-            "state": state,
+            "states": states,
+            "state_hashes": hash_state_files(states),
+            "data_sha256": hash_data_directory(),
             "steps": 0,
         })
 
@@ -450,24 +565,46 @@ class ExperimentConfig:
         self.total_timesteps_trained += steps
         self.history[-1]["steps"] += steps
 
-    def get_environment(self, render_mode: str | None = None, custom_state=None):
-        """Initializes the Super Mario Kart environment with configured wrappers and parameters."""
+    def get_environment(
+        self,
+        render_mode: str | None = None,
+        custom_state=None,
+        state_mode: str = "random",
+    ):
+        """Build the environment with state selection and episode boundaries innermost."""
+        if state_mode not in {"random", "cycle"}:
+            raise ValueError("state_mode must be 'random' or 'cycle'")
+
         data_dir = (BASE_DIR.parent / "data").resolve()
         stable_retro.data.Integrations.add_custom_path(str(data_dir))
+        selected_states = [str(custom_state)] if custom_state is not None else self.get_states()
 
         env = stable_retro.make(
-            game="SuperMarioKart-Snes",
+            game=GAME_NAME,
             inttype=stable_retro.data.Integrations.CUSTOM,
-            state=self.get_state() if not custom_state else custom_state,
+            state=selected_states[0],
             render_mode=render_mode,
         )
+
+        # State selection must be innermost so every reset chooses the next
+        # track before RaceTerminationWrapper and all training wrappers reset.
+        if custom_state is None and len(selected_states) > 1:
+            env = RandomStateWrapper(
+                env,
+                states=selected_states,
+                mode=state_mode,
+                inttype=stable_retro.data.Integrations.CUSTOM,
+            )
+
+        env = self.get_termination_wrapper()(env)
 
         for wrapper in self.get_wrappers():
             env = wrapper(env)
 
         env = self.get_reward()(env)
 
-        # Apply frameskip
+        # Apply frameskip outside the reward and termination logic so these
+        # wrappers still observe every emulator frame.
         if self.n_frameskip > 1:
             env = SkipFrame(env, skip=self.n_frameskip)
 
@@ -522,13 +659,20 @@ class ExperimentConfig:
         manifest = cls.load_manifest(model_dir)
         data["observation_wrapper"] = (manifest["observation"]["class_path"], manifest["observation"]["kwargs"])
         data["action_wrapper"] = (manifest["action"]["class_path"], manifest["action"]["kwargs"])
+        termination = manifest.get("termination")
+        data["termination_wrapper"] = (
+            (termination["class_path"], termination.get("kwargs", {}))
+            if termination else DEFAULT_TERMINATION_WRAPPER
+        )
         data["history"] = [
             {
-                "reward": (r["class_path"], r["kwargs"]),
-                "state": r["state"],
-                "steps": r["steps"],
+                "reward": (r["class_path"], r.get("kwargs", {})),
+                "states": normalize_states(r.get("states", r.get("state"))),
+                "state_hashes": dict(r.get("state_hashes", {})),
+                "data_sha256": r.get("data_sha256"),
+                "steps": r.get("steps", 0),
             }
-            for r in manifest["rewards"]
+            for r in manifest.get("rewards", [])
         ]
 
         config = cls(**data)
