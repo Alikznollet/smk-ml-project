@@ -9,9 +9,10 @@ class DefaultActionWrapper(gym.ActionWrapper):
     def action(self, action_idx):
         return action_idx
 
-class SuperMarioKartActionWrapperV1(gym.ActionWrapper):
+class SuperMarioKartActionWrapper(gym.ActionWrapper):
     """
-    Improved SNES Mario Kart Action Wrapper.
+    SNES Mario Kart Action Wrapper.\n
+    Contains different action spaces for different levels of complexity, from simple driving to advanced drifting and item usage.
     """
 
     # Standard SNES layout for gym-retro / stable-retro:
@@ -20,25 +21,37 @@ class SuperMarioKartActionWrapperV1(gym.ActionWrapper):
     # Define the exact button order expected by the emulator
     BUTTONS = ["B", "Y", "SELECT", "START", "UP", "DOWN", "LEFT", "RIGHT", "A", "X", "L", "R"]
 
+    # Updated choices to include the intermediate curriculum steps
     CHOICES = {
-        "action_level": ["simple", "complex"]
+        "action_level": [
+            "simple", 
+            "simple_drift", 
+            "simple_hop", 
+            "simple_item", 
+            "complex"
+        ]
     }
 
     def __init__(self, env, action_level="simple"):
         super().__init__(env)
         
-        # Create a lookup dictionary mapping string names to their array index
         self.btn_idx = {btn: i for i, btn in enumerate(self.BUTTONS)}
         
         # Load the requested action set
         if action_level == "simple":
             self._actions = self._create_simple_actions()
+        elif action_level == "simple_drift":
+            self._actions = self._create_simple_drift_actions()
+        elif action_level == "simple_hop":
+            self._actions = self._create_simple_hop_actions()
+        elif action_level == "simple_item":
+            self._actions = self._create_simple_item_actions()
         elif action_level == "complex":
             self._actions = self._create_complex_actions()
         else:
-            raise ValueError("action_level must be 'simple' or 'complex'")
+            valid_choices = ", ".join(self.CHOICES["action_level"])
+            raise ValueError(f"action_level must be one of: {valid_choices}")
             
-        # Update the discrete space to match the chosen action set
         self.action_space = gym.spaces.Discrete(len(self._actions))
 
     def _create_action(self, *pressed_buttons):
@@ -59,6 +72,33 @@ class SuperMarioKartActionWrapperV1(gym.ActionWrapper):
             self._create_action("B", "RIGHT"),      # 4: Accel + Right
         ]
 
+    def _create_simple_drift_actions(self):
+        """Simple actions + directional drifting."""
+        actions = self._create_simple_actions()
+        actions.extend([
+            self._create_action("B", "R", "LEFT"),  # 5: Accel + Left + Drift
+            self._create_action("B", "R", "RIGHT"), # 6: Accel + Right + Drift
+        ])
+        return actions
+
+    def _create_simple_hop_actions(self):
+        """Simple actions + neutral hopping."""
+        actions = self._create_simple_actions()
+        actions.extend([
+            self._create_action("B", "R"),          # 5: Hop straight (no steering)
+        ])
+        return actions
+
+    def _create_simple_item_actions(self):
+        """Simple actions + directional item deployment."""
+        actions = self._create_simple_actions()
+        actions.extend([
+            self._create_action("B", "A"),          # 5: Accel + Use Item (Neutral)
+            self._create_action("B", "A", "UP"),    # 6: Accel + Throw Item Forward
+            self._create_action("B", "A", "DOWN"),  # 7: Accel + Drop Item Backward
+        ])
+        return actions
+
     def _create_complex_actions(self):
         """Full toolkit including drifting, hopping, and directional item usage."""
         return [
@@ -72,9 +112,9 @@ class SuperMarioKartActionWrapperV1(gym.ActionWrapper):
             self._create_action("Y", "LEFT"),            # 7: Reverse + Left
             self._create_action("Y", "RIGHT"),           # 8: Reverse + Right
             self._create_action("B", "A"),               # 9: Accel + Use Item
-            self._create_action("B", "A", "UP"),         # 10: Accel + Throw Item Forward (Shells/Bananas)
+            self._create_action("B", "A", "UP"),         # 10: Accel + Throw Item Forward
             self._create_action("B", "A", "DOWN"),       # 11: Accel + Drop Item Backward
-            self._create_action("B", "R"),               # 12: Hop (Useful for dodging ground obstacles)
+            self._create_action("B", "R"),               # 12: Hop (dodging obstacles)
         ]
 
     def action(self, action_idx):
