@@ -1,5 +1,6 @@
 import gc
 import dataclasses
+import torch
 import numpy as np
 import questionary
 from stable_baselines3 import PPO
@@ -8,6 +9,17 @@ from imitation.data import rollout
 from tqdm import tqdm
 from src.config import config as cfg
 from src.utils import utils
+import imitation.util.util as imit_util
+
+# sometimes 'safe_to_tensor' is buggy and causes a crash due to:
+# 1 model being loaded on CPU and the other on GPU. --> function overrides that.
+def _patched_safe_to_tensor(array, **kwargs):
+    if isinstance(array, torch.Tensor):
+        return array.to(**kwargs)
+    return torch.as_tensor(array, **kwargs)
+
+# Overwrite the buggy library function globally
+imit_util.safe_to_tensor = _patched_safe_to_tensor
 
 # need to translate the teachers wrapper to the student wrapper, since the student may have a different action space than the teacher.
 # note: important that the student has AT LEAST the same action space as the teacher, otherwise the mapping will fail. The student can have more actions than the teacher, but not less.
@@ -121,7 +133,7 @@ def run_imitation_learning(num_envs: int):
         demonstrations=mapped_transitions,
         policy=model.policy, 
         rng=np.random.default_rng(),
-        device=optimal_device,
+        device=model.device,
     )
     
     # Train once on the full, shuffled dataset
