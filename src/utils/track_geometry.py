@@ -19,7 +19,7 @@ class TrackWaypoints:
     """
 
     def __init__(self, targets: Mapping[int, Sequence], scale: float = 8.0, index_offset: int = 0,
-                 angle_sign: float = 1.0, angle_offset: float = 0.0):
+                 angle_sign: float = 1.0, angle_offset: float = -math.pi / 2):
         self.scale = scale
         self.index_offset = index_offset
         self.angle_sign = angle_sign
