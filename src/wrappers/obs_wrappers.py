@@ -227,8 +227,8 @@ ROAD_PHYSICS_BYTES = frozenset({
     0x40, 0x42, 0x44, 0x46, 0x48, 0x4A, 0x4C, 0x4E, 0x50,  # road / bridge / track variants
 })
 WALL_PHYSICS_BYTES = frozenset({
-    0x80, 0x82, 0x84,  # wall, ghost border, ice blocks
-    0x20, 0x22, 0x24, 0x26,  # pit, deep water, lava, OOB grass
+    0x80, 0x82, 0x84,        # wall, ghost border, ice blocks
+    0x20, 0x22, 0x24, 0x26, 0x28,  # pit, deep water, lava, OOB grass, void
 })
 
 
@@ -336,7 +336,9 @@ class RamFeatureExtractorV2(RamFeatureExtractor):
         per_wp_dims = 6 if include_curvature else 3
         ray_dims = (2 * n_rays) if include_rays else 0
 
-        self.size = len(self.SCALARS) + len(self.SURFACES) + 1 + heading_dims + per_wp_dims * n_lookahead + 1 + ray_dims
+        # 4 track-agnostic surface flags: [is_road, is_offroad, is_wall, is_hazard]
+        surface_dims = 4
+        self.size = len(self.SCALARS) + surface_dims + heading_dims + per_wp_dims * n_lookahead + 1 + ray_dims
         self.space = spaces.Box(low=-1.0, high=1.0, shape=(self.size,), dtype=np.float32)
         self._keys_checked = False
         self._courses_checked = set()
@@ -354,8 +356,11 @@ class RamFeatureExtractorV2(RamFeatureExtractor):
         features = [float(np.clip(info[name] / scale, -1.0, 1.0)) for name, scale in self.SCALARS.items()]
 
         surface = info["surface"]
-        features += [float(surface == s) for s in self.SURFACES]
-        features.append(float(surface not in self.SURFACES))
+        is_road = float(surface in ROAD_PHYSICS_BYTES)
+        is_wall = float(surface in {0x80, 0x82, 0x84})
+        is_hazard = float(surface in {0x20, 0x22, 0x24, 0x26, 0x28, 0x18})
+        is_offroad = float(not (is_road or is_wall or is_hazard))
+        features += [is_road, is_offroad, is_wall, is_hazard]
 
         heading = info["kart1_direction"]
         if self.include_heading:

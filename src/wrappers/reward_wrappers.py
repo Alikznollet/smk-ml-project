@@ -6,13 +6,14 @@ import src.config.config as cfg
 from src.utils.track_geometry import TrackWaypoints
 from src.utils.rom_tables import load_ai_targets
 
-# Surface IDs live here so a snapshotted model's reward doesn't change when new tracks add IDs.
-ROAD_SURFACE = 64
-SAND_SURFACE = 84
-WALL_SURFACE = 128
-FALL_SURFACE = 40
-VOID_SURFACE = 32
-DEEP_WATER_SURFACE = 34
+# Surface IDs grouped by physics category across all Super Mario Kart tracks.
+WALL_SURFACES = frozenset({128, 130, 132})
+HAZARD_SURFACES = frozenset({32, 34, 36, 38, 40})
+SPINOUT_SURFACES = frozenset({24})
+ROAD_SURFACES = frozenset({
+    16, 18, 20, 22, 26, 28, 30,                 # jump pads, bumps, ? boxes, boosts, coins, start line
+    64, 66, 68, 70, 72, 74, 76, 78, 80,         # road / track / bridge variants across all cups
+})
 
 
 class ProgressShapingRewardWrapper(gym.RewardWrapper):
@@ -155,7 +156,7 @@ class ProgressShapingRewardWrapper(gym.RewardWrapper):
 
         progress, n = self._progress(info)
         speed = float(info.get("kart1_speed", 0.0))
-        surface = info.get("surface", ROAD_SURFACE)
+        surface = info.get("surface", 64)
 
         # First frame: lock in the starting offset, no free reward.
         if self.prev_progress is None:
@@ -184,9 +185,9 @@ class ProgressShapingRewardWrapper(gym.RewardWrapper):
         reward -= self.tick_penalty
 
         # --- Surface penalties ---
-        if surface == WALL_SURFACE:
+        if surface in WALL_SURFACES or surface in HAZARD_SURFACES or surface in SPINOUT_SURFACES:
             reward -= self.wall_penalty
-        elif surface != ROAD_SURFACE:
+        elif surface not in ROAD_SURFACES:
             reward -= self.offroad_penalty
 
         if info.get("isTurnedAround", 0) > 0:

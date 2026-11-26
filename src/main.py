@@ -70,6 +70,8 @@ def main():
             choices=[
                 questionary.Choice(title="Train", value=ProcessType.TRAIN),
                 questionary.Choice(title="Evaluate", value=ProcessType.EVALUATE),
+                questionary.Choice(title="Benchmark", value=ProcessType.BENCHMARK),
+                questionary.Choice(title="Harvest", value=ProcessType.HARVEST),
                 questionary.Choice(title="Play", value=ProcessType.PLAY),
                 questionary.Choice(title="Exit", value=ProcessType.EXIT)
             ]

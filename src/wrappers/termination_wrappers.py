@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import gymnasium as gym
 
-# Keep the IDs local to this snapshotted wrapper module: changing these defaults
-# must be an explicit wrapper-version change for already-trained models.
-DEFAULT_BAD_SURFACES = (128, 40, 32)
+# All solid walls (128=wall, 130=ghost border, 132=ice blocks) and
+# fatal hazards (32=pit, 36=lava, 38=OOB grass, 40=void/fall-off).
+DEFAULT_BAD_SURFACES = (128, 130, 132, 32, 36, 38, 40)
+# Deep water (34) stays weighted so brief Koopa Beach splashes are tolerated.
 DEFAULT_WEIGHTED_BAD_SURFACES = {34: 0.05}
 
 
