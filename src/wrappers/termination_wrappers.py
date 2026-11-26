@@ -86,7 +86,7 @@ class RaceTerminationWrapper(gym.Wrapper):
             termination_reason = "game_mode_changed"
 
         lap = int(info.get("lap", 128))
-        if lap - 128 >= self.finish_lap:
+        if self._frames >= 300 and lap - 128 >= self.finish_lap:
             terminated = True
             termination_reason = termination_reason or "race_finished"
 

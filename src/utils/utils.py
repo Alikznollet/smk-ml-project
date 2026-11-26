@@ -3,6 +3,7 @@ from stable_baselines3 import PPO
 from stable_baselines3.common.vec_env import SubprocVecEnv, VecTransposeImage, DummyVecEnv, VecFrameStack
 from stable_baselines3.common.monitor import Monitor
 import gymnasium as gym
+import signal
 
 from src.config import config as cfg
 
@@ -24,6 +25,9 @@ def build_vectorized_env(
 
     def make_env(state):
         def _init():
+            if not render_mode:
+                # Let the main process catch Ctrl+C and close workers cleanly via env.close().
+                signal.signal(signal.SIGINT, signal.SIG_IGN)
             e = config.get_environment(
                 render_mode=render_mode,
                 custom_state=state,

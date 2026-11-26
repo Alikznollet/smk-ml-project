@@ -1,11 +1,44 @@
 from stable_baselines3 import PPO
-from stable_baselines3.common.callbacks import CheckpointCallback, EvalCallback
+from stable_baselines3.common.callbacks import BaseCallback, CheckpointCallback, EvalCallback
+import signal
 
 from src.callbacks.track_logging import TrackLoggingCallback, HeldOutEvalCallback
 from src.callbacks.adaptive_weights import AdaptiveTrackWeightCallback
 
 from src.config import config as cfg
 from src.utils import utils
+
+class GracefulStopCallback(BaseCallback):
+    """Stop training cleanly at the end of the current step on the first Ctrl+C."""
+
+    def __init__(self):
+        super().__init__()
+        self.stop_requested = False
+        self._prev_handler = None
+
+    def _handle_sigint(self, signum, frame):
+        if not self.stop_requested:
+            self.stop_requested = True
+            print(
+                "\n[SYSTEM] Ctrl+C received — stopping after current step and saving cleanly... "
+                "(Press Ctrl+C again to force quit)"
+            )
+        else:
+            # Second Ctrl+C: restore default handler and raise KeyboardInterrupt immediately.
+            self.restore()
+            raise KeyboardInterrupt
+
+    def install(self):
+        self._prev_handler = signal.getsignal(signal.SIGINT)
+        signal.signal(signal.SIGINT, self._handle_sigint)
+
+    def restore(self):
+        if self._prev_handler is not None:
+            signal.signal(signal.SIGINT, self._prev_handler)
+            self._prev_handler = None
+
+    def _on_step(self) -> bool:
+        return not self.stop_requested
 
 def train_model(model_name: str, model: PPO, config: cfg.ExperimentConfig, env, timesteps: int) -> None:
     # First of all write the current config.json
@@ -54,25 +87,29 @@ def train_model(model_name: str, model: PPO, config: cfg.ExperimentConfig, env, 
             AdaptiveTrackWeightCallback(states=config.get_states(), target_laps=finish_lap)
         )
 
+    stop_callback = GracefulStopCallback()
+    callbacks.append(stop_callback)
+
     try:
+        stop_callback.install()
         model.learn(
             total_timesteps=timesteps, 
             reset_num_timesteps=False, 
             callback=callbacks,
             progress_bar=True
         )
-
-        config.add_steps(model.num_timesteps - config.total_timesteps_trained)
-        dir = utils.save_model(model_name, model, config)
-        print(f"[TRAIN] Successfully saved to {dir}")
-
     except KeyboardInterrupt:
         print("\n[SYSTEM] Run interrupted by user. Cleaning up...")
-
-        # Do the Bookkeeping.
-        config.add_steps(model.num_timesteps - config.total_timesteps_trained)
-        utils.save_model(model_name, model, config)
     finally:
+        # Restore normal Ctrl+C before saving/prompting for notes.
+        stop_callback.restore()
+
+        steps_done = model.num_timesteps - config.total_timesteps_trained
+        if steps_done > 0:
+            config.add_steps(steps_done)
+        save_dir = utils.save_model(model_name, model, config)
+        print(f"[TRAIN] Saved to {save_dir}")
+
         env.close()
         eval_env.close()
         if heldout_env is not None:
