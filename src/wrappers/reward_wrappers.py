@@ -92,7 +92,9 @@ class ProgressShapingRewardWrapper(gym.RewardWrapper):
         crash_min_speed: float = 200.0,      # ignore "crashes" below this prior speed
         turned_around_penalty: float = 0.005,
         stuck_penalty: float = 1.0,          # terminal penalty when truncated for no progress
-        max_ticks_without_progress: int = 300,
+        max_ticks_without_progress: int = 360,
+        max_ticks_low_speed: int = 120,
+        low_speed_threshold: float = 150.0,
         progress_epsilon: float = 1e-4,      # min new best progress (laps) to reset the stuck timer
     ):
         super().__init__(env)
@@ -106,6 +108,8 @@ class ProgressShapingRewardWrapper(gym.RewardWrapper):
         self.turned_around_penalty = turned_around_penalty
         self.stuck_penalty = stuck_penalty
         self.max_ticks_without_progress = max_ticks_without_progress
+        self.max_ticks_low_speed = max_ticks_low_speed
+        self.low_speed_threshold = low_speed_threshold
         self.progress_epsilon = progress_epsilon
 
         targets = load_ai_targets(cfg.BASE_DIR.parent / "data/SuperMarioKart-Snes/rom.sfc")
@@ -120,6 +124,7 @@ class ProgressShapingRewardWrapper(gym.RewardWrapper):
         self.best_progress = 0.0    # highest cum_progress reached this episode
         self.prev_speed = 0.0
         self.ticks_since_progress = 0
+        self.ticks_low_speed = 0
         self.race_started = False
 
     # --------------------------------------------------------------- progress
@@ -178,12 +183,22 @@ class ProgressShapingRewardWrapper(gym.RewardWrapper):
         if not self.race_started and speed > 0:
             self.race_started = True
 
-        # --- Stuck detection uses best-ever glitch-free progress ---
+        # --- Stuck detection: separate wedged/stopped from coarse checkpoint gaps ---
         if self.cum_progress > self.best_progress + self.progress_epsilon:
             self.best_progress = self.cum_progress
             self.ticks_since_progress = 0
-        elif self.race_started: # Only count ticks since progress if race has started.
+        elif self.race_started:
             self.ticks_since_progress += 1
+
+        if self.race_started and speed < self.low_speed_threshold:
+            self.ticks_low_speed += 1
+        else:
+            self.ticks_low_speed = 0
+
+        stuck_timeout = (
+            self.ticks_since_progress >= self.max_ticks_without_progress
+            or self.ticks_low_speed >= self.max_ticks_low_speed
+        )
 
         info["progress_laps"] = float(self.best_progress)
 
@@ -207,7 +222,7 @@ class ProgressShapingRewardWrapper(gym.RewardWrapper):
         self.prev_speed = speed
 
         # --- Stuck truncation with terminal penalty ---
-        if self.ticks_since_progress >= self.max_ticks_without_progress:
+        if stuck_timeout:
             truncated = True
             info["TimeLimit.truncated"] = not terminated
             info["termination_reason"] = info.get("termination_reason") or "stuck"

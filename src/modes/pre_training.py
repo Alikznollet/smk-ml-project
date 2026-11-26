@@ -221,6 +221,14 @@ def run_imitation_learning(num_envs: int):
     )
     bc_trainer.train(n_epochs=bc_epochs)
 
+    # Soften BC logits so newly added actions aren't dead under PPO
+    if len(student_actions_list) > len(teacher_actions_list):
+        temperature = 3.0
+        with torch.no_grad():
+            model.policy.action_net.weight.div_(temperature)
+            model.policy.action_net.bias.div_(temperature)
+        print(f"[SYSTEM] Applied temperature softening (/{temperature}) to action_net for action-space expansion.")
+
     # Save a backup of the pure BC policy before PPO fine-tuning starts.
     bc_backup_dir = cfg.MODELS_DIR / model_name
     bc_backup_dir.mkdir(parents=True, exist_ok=True)
