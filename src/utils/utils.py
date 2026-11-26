@@ -81,11 +81,12 @@ def load_model(name: str, env, config: cfg.ExperimentConfig) -> PPO:
     """Load the AI's brain into the fully prepared environment."""
     best_path = cfg.MODELS_DIR / name / "best_model.zip"
     model_path = cfg.MODELS_DIR / name / "model.zip"
+    hp = cfg.resolve_hyperparams(config.hyperparams, env.num_envs)
 
     if model_path.exists():
-        return PPO.load(model_path, env=env, **config.hyperparams)
+        return PPO.load(model_path, env=env, **hp)
     elif best_path.exists():
-        return PPO.load(best_path, env=env, **config.hyperparams)
+        return PPO.load(best_path, env=env, **hp)
     else:
         print(f"\n[!] ERROR: Missing model weights at {model_path}")
         raise Exception

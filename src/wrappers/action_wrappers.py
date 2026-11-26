@@ -24,6 +24,7 @@ class SuperMarioKartActionWrapper(gym.ActionWrapper):
     # Updated choices to include the intermediate curriculum steps
     CHOICES = {
         "action_level": [
+            "gas_only",
             "simple", 
             "simple_drift", 
             "simple_hop", 
@@ -38,6 +39,8 @@ class SuperMarioKartActionWrapper(gym.ActionWrapper):
         self.btn_idx = {btn: i for i, btn in enumerate(self.BUTTONS)}
         
         # Load the requested action set
+        if action_level == "gas_only":
+            self._actions = self._create_gas_only_actions()
         if action_level == "simple":
             self._actions = self._create_simple_actions()
         elif action_level == "simple_drift":
@@ -61,6 +64,14 @@ class SuperMarioKartActionWrapper(gym.ActionWrapper):
             if btn in self.btn_idx:
                 action[self.btn_idx[btn]] = 1
         return action
+
+    def _create_gas_only_actions(self):
+        """Constant gas: learn pure steering first (strict subset of all larger action sets)."""
+        return [
+            self._create_action("B"),               # 0: Accelerate
+            self._create_action("B", "LEFT"),       # 1: Accel + Left
+            self._create_action("B", "RIGHT"),      # 2: Accel + Right
+        ]
 
     def _create_simple_actions(self):
         """Minimal actions for early RL training (driving and steering only)."""

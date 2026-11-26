@@ -1,5 +1,6 @@
 import json
 import sys
+import math
 import ast
 import inspect
 import importlib
@@ -270,18 +271,37 @@ def hash_data_directory() -> str | None:
 HYPERPARAM_PRESETS = {
     "Default (SB3)": {},
     "Stable pixels": dict(
-        learning_rate=1e-4, n_steps=2048, batch_size=256,
-        n_epochs=4, target_kl=0.03, ent_coef=0.01
+        learning_rate=1e-4, target_rollout=8192, batch_size=256,
+        n_epochs=4, target_kl=0.03, ent_coef=0.01,
     ),
     "Fast / noisy": dict(
-        learning_rate=3e-4, n_steps=1024, batch_size=128,
-        n_epochs=10, ent_coef=0.0
+        learning_rate=3e-4, target_rollout=4096, batch_size=128,
+        n_epochs=10, ent_coef=0.0,
     ),
     "RAM Optimized": dict(
-        learning_rate=3e-4, n_steps=2048, batch_size=64,
-        n_epochs=10, ent_coef=0.05, target_kl=0.05
+        learning_rate=3e-4, target_rollout=4096, batch_size=256,
+        n_epochs=6, ent_coef=0.01, target_kl=0.05,
     ),
 }
+
+
+def resolve_hyperparams(hyperparams: dict, num_envs: int, min_n_steps: int = 128) -> dict:
+    """Convert target_rollout into a per-env n_steps that divides evenly by batch_size."""
+    hp = dict(hyperparams)
+    target_rollout = hp.pop("target_rollout", None)
+    if target_rollout is None:
+        return hp
+
+    num_envs = max(int(num_envs), 1)
+    batch_size = int(hp.get("batch_size", 64))
+
+    # Any multiple of step_unit guarantees (n_steps * num_envs) % batch_size == 0.
+    step_unit = batch_size // math.gcd(batch_size, num_envs)
+    min_k = max(1, math.ceil(min_n_steps / step_unit))
+    target_k = max(1, round(target_rollout / (num_envs * step_unit)))
+
+    hp["n_steps"] = max(min_k, target_k) * step_unit
+    return hp
 
 
 #

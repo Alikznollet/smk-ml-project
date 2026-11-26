@@ -122,7 +122,8 @@ def main():
 
                         policy_type = utils.policy_for(env.observation_space)
                         optimal_device = "cpu" if policy_type == "MlpPolicy" else "auto"
-                        model = PPO(policy=policy_type, env=env, device=optimal_device, verbose=1, **config.hyperparams)
+                        hp = cfg.resolve_hyperparams(config.hyperparams, num_envs)
+                        model = PPO(policy=policy_type, env=env, device=optimal_device, verbose=1, **hp)
 
                     elif train_mode == "CONTINUE":
                         model_name = utils.choose_model()

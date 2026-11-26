@@ -68,7 +68,8 @@ def run_imitation_learning(num_envs: int):
     
     policy_type = utils.policy_for(env.observation_space)
     optimal_device = "cpu" if policy_type == "MlpPolicy" else "auto"
-    model = PPO(policy=policy_type, env=env, device=optimal_device, verbose=1, **config.hyperparams)
+    hp = cfg.resolve_hyperparams(config.hyperparams, num_envs)
+    model = PPO(policy=policy_type, env=env, device=optimal_device, verbose=1, **hp)
 
     chunks = 40 # note: linearly scales with time.
     episodes_per_chunk = 1 # if increased uses kwadratic memory.
