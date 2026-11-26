@@ -86,6 +86,7 @@ def load_model(name: str, env, config: cfg.ExperimentConfig) -> PPO:
     best_path = cfg.MODELS_DIR / name / "best_model.zip"
     model_path = cfg.MODELS_DIR / name / "model.zip"
     hp = cfg.resolve_hyperparams(config.hyperparams, env.num_envs)
+    hp.pop("policy_kwargs", None) # Architecture already stored in the zip.
 
     if model_path.exists():
         return PPO.load(model_path, env=env, **hp)

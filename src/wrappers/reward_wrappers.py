@@ -120,6 +120,7 @@ class ProgressShapingRewardWrapper(gym.RewardWrapper):
         self.best_progress = 0.0    # highest cum_progress reached this episode
         self.prev_speed = 0.0
         self.ticks_since_progress = 0
+        self.race_started = False
 
     # --------------------------------------------------------------- progress
     def _progress(self, info):
@@ -174,11 +175,14 @@ class ProgressShapingRewardWrapper(gym.RewardWrapper):
         self.prev_progress = progress
         self.cum_progress += delta
 
+        if not self.race_started and speed > 0:
+            self.race_started = True
+
         # --- Stuck detection uses best-ever glitch-free progress ---
         if self.cum_progress > self.best_progress + self.progress_epsilon:
             self.best_progress = self.cum_progress
             self.ticks_since_progress = 0
-        else:
+        elif self.race_started: # Only count ticks since progress if race has started.
             self.ticks_since_progress += 1
 
         info["progress_laps"] = float(self.best_progress)

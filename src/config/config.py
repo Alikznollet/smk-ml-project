@@ -2,6 +2,7 @@ import json
 import sys
 import math
 import ast
+import copy
 import inspect
 import importlib
 import importlib.util
@@ -281,6 +282,12 @@ HYPERPARAM_PRESETS = {
     "RAM Optimized": dict(
         learning_rate=3e-4, target_rollout=4096, batch_size=256,
         n_epochs=6, ent_coef=0.01, target_kl=0.05,
+        policy_kwargs=dict(net_arch=[256, 256]),
+    ),
+    "RAM Fine-Tune": dict(
+        learning_rate=1e-4, target_rollout=8192, batch_size=256,
+        n_epochs=4, ent_coef=0.005, target_kl=0.02,
+        policy_kwargs=dict(net_arch=[256, 256]),
     ),
 }
 
@@ -651,6 +658,7 @@ class ExperimentConfig:
             game=GAME_NAME,
             inttype=stable_retro.data.Integrations.CUSTOM,
             state=selected_states[0],
+            scenario=None,
             render_mode=render_mode,
         )
 
@@ -777,6 +785,111 @@ class ExperimentConfig:
             hyperparams=HYPERPARAM_PRESETS[hyperparams],
             n_framestack=n_framestack,
             n_frameskip=n_frameskip
+        )
+
+    @classmethod
+    def clone_from(cls, template: "ExperimentConfig") -> "ExperimentConfig":
+        """Create a fresh ExperimentConfig from an existing model, modifying only chosen parts."""
+        obs = (template.observation_wrapper[0], copy.deepcopy(template.observation_wrapper[1]))
+        action = (template.action_wrapper[0], copy.deepcopy(template.action_wrapper[1]))
+        termination = (template.termination_wrapper[0], copy.deepcopy(template.termination_wrapper[1]))
+        hyperparams = copy.deepcopy(template.hyperparams)
+        n_frameskip = template.n_frameskip
+        n_framestack = template.n_framestack
+
+        last_entry = template.history[-1] if template.history else {}
+        reward = (
+            (last_entry["reward"][0], copy.deepcopy(last_entry["reward"][1]))
+            if "reward" in last_entry
+            else None
+        )
+        states = normalize_states(last_entry.get("states"))
+        eval_states = normalize_states(last_entry.get("eval_states"))
+
+        # Show what is being cloned
+        console = Console()
+        table = Table(title="Cloned Settings", show_header=True, header_style="bold cyan")
+        table.add_column("Setting", style="bold")
+        table.add_column("Value")
+        table.add_row("Action", f"{action[0].split('.')[-1]} {action[1]}")
+        table.add_row("Observation", f"{obs[0].split('.')[-1]} {obs[1]}")
+        table.add_row("Termination", f"{termination[0].split('.')[-1]} {termination[1]}")
+        table.add_row("Hyperparams", str(hyperparams or "Default (SB3)"))
+        table.add_row("Skip / Stack", f"{n_frameskip} / {n_framestack}")
+        table.add_row("Reward", f"{reward[0].split('.')[-1]} {reward[1]}" if reward else "-")
+        table.add_row("Train tracks", ", ".join(states) or "-")
+        table.add_row("Held-out tracks", ", ".join(eval_states) or "-")
+        console.print(table)
+
+        to_edit = questionary.checkbox(
+            "Select any settings to change (Enter with none selected to keep all):",
+            choices=[
+                questionary.Choice("Action wrapper", value="action"),
+                questionary.Choice("Observation wrapper", value="obs"),
+                questionary.Choice("Termination wrapper", value="termination"),
+                questionary.Choice("Hyperparameters", value="hyperparams"),
+                questionary.Choice("Frameskip / Framestack", value="frame"),
+                questionary.Choice("Reward wrapper", value="reward"),
+                questionary.Choice("Train & Held-out tracks", value="tracks"),
+            ],
+        ).ask()
+        if to_edit is None:
+            raise KeyboardInterrupt
+        to_edit = set(to_edit)
+
+        if "action" in to_edit:
+            action = get_and_select_wrapper(actions, gym.ActionWrapper)
+        if "obs" in to_edit:
+            obs = get_and_select_wrapper(observations, gym.ObservationWrapper)
+        if "termination" in to_edit:
+            term_kwargs = prompt_wrapper_kwargs(RaceTerminationWrapper)
+            termination = (DEFAULT_TERMINATION_WRAPPER[0], term_kwargs)
+        if "hyperparams" in to_edit:
+            preset = questionary.select(
+                "PPO hyperparameters:", choices=list(HYPERPARAM_PRESETS)
+            ).ask()
+            hyperparams = copy.deepcopy(HYPERPARAM_PRESETS[preset])
+        if "frame" in to_edit:
+            n_frameskip = int(
+                questionary.text(
+                    "How many frames to skip?",
+                    default=str(n_frameskip),
+                    validate=lambda text: text.isdigit() and int(text) >= 1,
+                ).ask()
+            )
+            n_framestack = int(
+                questionary.text(
+                    "How many frames to stack?",
+                    default=str(n_framestack),
+                    validate=lambda text: text.isdigit() and int(text) >= 1,
+                ).ask()
+            )
+        if "reward" in to_edit or reward is None:
+            reward = get_and_select_wrapper(rewards, gym.RewardWrapper)
+        if "tracks" in to_edit or not states:
+            states = choose_states()
+            eval_states = choose_states(
+                exclude=states,
+                allow_empty=True,
+                prompt="Choose held-out tracks for generalization eval (Enter to skip).",
+            )
+
+        # Fresh ExperimentConfig has _snapshot_dir = None, so it uses current live src/ code.
+        return cls(
+            observation_wrapper=obs,
+            action_wrapper=action,
+            termination_wrapper=termination,
+            hyperparams=hyperparams,
+            n_framestack=n_framestack,
+            n_frameskip=n_frameskip,
+            history=[{
+                "reward": reward,
+                "states": states,
+                "eval_states": eval_states,
+                "state_hashes": hash_state_files(states + eval_states),
+                "data_sha256": hash_data_directory(),
+                "steps": 0,
+            }],
         )
 
 

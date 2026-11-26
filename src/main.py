@@ -85,12 +85,13 @@ def main():
                 
                 case ProcessType.TRAIN:
                     train_mode = questionary.select(
-                        "How would you like to initialize the model?", 
+                        "How would you like to initialize the model?",
                         choices=[
                             questionary.Choice(title="Start a NEW model from scratch", value="NEW"),
+                            questionary.Choice(title="CLONE settings from an existing model (new weights)", value="CLONE"),
                             questionary.Choice(title="CONTINUE training an existing model", value="CONTINUE"),
-                            questionary.Choice(title="IMITATION LEARNING (Pre-train a new model from an expert)", value="IL")
-                        ]
+                            questionary.Choice(title="IMITATION LEARNING (Pre-train a new model from an expert)", value="IL"),
+                        ],
                     ).ask()
 
                     if not train_mode:
@@ -131,10 +132,32 @@ def main():
                         hp = cfg.resolve_hyperparams(config.hyperparams, num_envs)
                         model = PPO(policy=policy_type, env=env, device=optimal_device, verbose=1, **hp)
 
+                    elif train_mode == "CLONE":
+                        print("\n[SYSTEM] Select a model to copy settings from:")
+                        template_name = utils.choose_model()
+                        template_config = utils.load_config(template_name)
+                        config = cfg.ExperimentConfig.clone_from(template_config)
+
+                        use_start_bank = questionary.confirm(
+                            "Include harvested mid-race start bank states (@cp) for training?",
+                            default=False,
+                        ).ask()
+                        env = utils.build_vectorized_env(
+                            config=config, num_envs=num_envs, use_start_bank=use_start_bank
+                        )
+
+                        model_name = (questionary.text("What do you want to call the new model?").ask()).strip()
+
+                        policy_type = utils.policy_for(env.observation_space)
+                        optimal_device = "cpu" if policy_type == "MlpPolicy" else "auto"
+                        hp = cfg.resolve_hyperparams(config.hyperparams, num_envs)
+                        model = PPO(policy=policy_type, env=env, device=optimal_device, verbose=1, **hp)
+
                     elif train_mode == "CONTINUE":
                         model_name = utils.choose_model()
                         config = utils.load_config(model_name)
-                        config.set_reward_and_state()
+                        if not questionary.confirm("Keep current reward and tracks?", default=True).ask():
+                            config.set_reward_and_state()
                         use_start_bank = questionary.confirm(
                             "Include harvested mid-race start bank states (@cp) for training?",
                             default=False,
