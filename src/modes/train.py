@@ -1,7 +1,8 @@
 from stable_baselines3 import PPO
 from stable_baselines3.common.callbacks import CheckpointCallback, EvalCallback
 
-from src.callbacks.track_logging import TrackLoggingCallback
+from src.callbacks.track_logging import TrackLoggingCallback, HeldOutEvalCallback
+from src.callbacks.adaptive_weights import AdaptiveTrackWeightCallback
 
 from src.config import config as cfg
 from src.utils import utils
@@ -17,24 +18,47 @@ def train_model(model_name: str, model: PPO, config: cfg.ExperimentConfig, env, 
         name_prefix="model",
     )
 
+    eval_freq = max(10_000 // env.num_envs, 1)
     eval_env = utils.build_vectorized_env(config, num_envs=1, state_mode="cycle")
     eval_callback = EvalCallback(
         eval_env=eval_env,
         n_eval_episodes=len(config.get_states()),
         best_model_save_path=str(cfg.MODELS_DIR / model_name),
         log_path=str(cfg.MODELS_DIR / model_name / "logs"),
-        eval_freq=max(10_000 // env.num_envs, 1), # Total comes to 10000 then.
+        eval_freq=eval_freq,
         deterministic=True,
-        render=False
+        render=False,
     )
 
-    track_logging_callback = TrackLoggingCallback()
+    callbacks = [checkpoint_callback, eval_callback, TrackLoggingCallback()]
+
+    heldout_env = None
+    eval_states = config.get_eval_states()
+    if eval_states:
+        heldout_env = utils.build_vectorized_env(
+            config, num_envs=1, state_mode="cycle", use_eval_states=True
+        )
+        callbacks.append(
+            HeldOutEvalCallback(
+                eval_env=heldout_env,
+                n_eval_episodes=len(eval_states),
+                eval_freq=eval_freq,
+                best_model_save_path=cfg.MODELS_DIR / model_name,
+            )
+        )
+
+    # If more than one track do adaptive weights.
+    if len(config.get_states()) > 1:
+        finish_lap = float(config.termination_wrapper[1].get("finish_lap", 5))
+        callbacks.append(
+            AdaptiveTrackWeightCallback(states=config.get_states(), target_laps=finish_lap)
+        )
 
     try:
         model.learn(
             total_timesteps=timesteps, 
             reset_num_timesteps=False, 
-            callback=[checkpoint_callback, eval_callback, track_logging_callback],
+            callback=callbacks,
             progress_bar=True
         )
 
@@ -51,4 +75,6 @@ def train_model(model_name: str, model: PPO, config: cfg.ExperimentConfig, env, 
     finally:
         env.close()
         eval_env.close()
+        if heldout_env is not None:
+            heldout_env.close()
         print("[SYSTEM] Environment closed.")

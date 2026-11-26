@@ -16,13 +16,15 @@ import gc
 
 from imitation.algorithms import bc
 from imitation.data import rollout
-from src.modes import evaluate, play, train, pre_training
+from src.modes import evaluate, play, train, pre_training, benchmark, harvest
 from src.config import config as cfg
 from src.utils import utils
 
 class ProcessType(str, Enum):
     TRAIN = "TRAIN"
     EVALUATE = "EVALUATE"
+    BENCHMARK = "BENCHMARK"
+    HARVEST = "HARVEST"
     PLAY = "PLAY"
     EXIT = "EXIT"
 
@@ -157,6 +159,12 @@ def main():
                     )
                     p.start()
                     p.join()
+
+                case ProcessType.BENCHMARK:
+                    benchmark.run_benchmark()
+
+                case ProcessType.HARVEST:
+                    harvest.run_harvest()
 
                 case ProcessType.PLAY:
                     play.play_manual()

@@ -1,12 +1,12 @@
-# wrappers/reward_wrappers.py
-import math
+# wrappers/progress_reward_wrapper.py
+import numpy as np
 import gymnasium as gym
 import src.config.config as cfg
 
 from src.utils.track_geometry import TrackWaypoints
 from src.utils.rom_tables import load_ai_targets
-# Surface IDs are kept in this wrapper module so a model's snapshotted reward
-# implementation does not change when newer tracks introduce additional IDs.
+
+# Surface IDs live here so a snapshotted model's reward doesn't change when new tracks add IDs.
 ROAD_SURFACE = 64
 SAND_SURFACE = 84
 WALL_SURFACE = 128
@@ -14,35 +14,63 @@ FALL_SURFACE = 40
 VOID_SURFACE = 32
 DEEP_WATER_SURFACE = 34
 
-class CheckpointProgressRewardWrapper(gym.RewardWrapper):
-    """Simple Checkpoint Progress + Time-Decaying Direction Reward"""
+
+class ProgressShapingRewardWrapper(gym.RewardWrapper):
+    """
+    Potential-based progress reward with *implicit* speed incentive.
+
+    Core idea
+    ---------
+    reward_t = progress_reward * (Phi_t - Phi_{t-1})  -  small penalties
+
+    Phi = continuous distance around the track measured in LAPS (checkpoint index
+    plus fractional projection between consecutive waypoints, divided by the
+    number of checkpoints). Consequences:
+
+    * Track-agnostic: one full lap is worth `progress_reward` on every track,
+      regardless of length or checkpoint count.
+    * Speed is never rewarded directly. Going faster simply collects the same
+      total lap reward in fewer ticks, which (with discount gamma < 1 and a tiny
+      per-tick cost) makes fast driving better *only if it keeps making progress*.
+    * Symmetric (backward motion is negative), so no oscillation / farming exploits.
+    * Dense and smooth, unlike discrete checkpoint pulses, so credit assignment
+      is easier and no hand-tuned "decay" window is needed.
+
+    Anti-crash terms
+    ----------------
+    * Wall contact penalty (surface) plus a collision penalty proportional to a
+      sudden speed loss, which is generic across tracks and catches bumps that
+      the surface ID misses.
+    * Stuck truncation carries a terminal penalty, so "drive into the wall and
+      wait for the reset" is strictly worse than driving on. (Without this, a
+      net-negative reward stream makes ending the episode attractive.)
+    """
 
     CHOICES = {
-        "checkpoint_reward": {
-            "1.0 (Standard)": 1.0,
-            "2.0 (High)": 2.0,
-            "5.0 (Very High)": 5.0,
-        },
-        "speed_bonus": {
-            "0.0 (Off)": 0.0,
-            "1.0 (Standard)": 1.0,
-            "2.0 (High)": 2.0,
-        },
-        "direction_bonus": {
-            "0.0 (Off - Checkpoints Only)": 0.0,
-            "0.005 (Subtle Guide)": 0.005,
-            "0.01 (Standard Guide)": 0.01,
-            "0.02 (Strong Guide)": 0.02,
-        },
-        "decay_ticks": {
-            "60 (1 second decay)": 60,
-            "100 (~1.6 seconds - Default)": 100,
-            "180 (3 seconds decay)": 180,
+        "progress_reward": {
+            "5.0 (Low)": 5.0,
+            "10.0 (Standard)": 10.0,
+            "20.0 (High)": 20.0,
         },
         "tick_penalty": {
-            "0.001 (Light)": 0.001,
-            "0.002 (Standard)": 0.002,
-            "0.005 (Strict)": 0.005,
+            "0.0 (Off)": 0.0,
+            "0.0005 (Light - Default)": 0.0005,
+            "0.001 (Standard)": 0.001,
+        },
+        "wall_penalty": {
+            "0.01 (Light)": 0.01,
+            "0.02 (Standard)": 0.02,
+            "0.05 (Strict)": 0.05,
+        },
+        "crash_penalty": {
+            "0.25 (Light)": 0.25,
+            "0.5 (Standard)": 0.5,
+            "1.0 (Strict)": 1.0,
+        },
+        "stuck_penalty": {
+            "0.5 (Light)": 0.5,
+            "1.0 (Standard)": 1.0,
+            "2.0 (Strict)": 2.0,
         },
         "max_ticks_without_progress": {
             "180 (~3 seconds - Fast Reset)": 180,
@@ -54,94 +82,128 @@ class CheckpointProgressRewardWrapper(gym.RewardWrapper):
     def __init__(
         self,
         env,
-        checkpoint_reward: float = 1.0,
-        speed_bonus: float = 1.0,
-        direction_bonus: float = 0.01,
-        decay_ticks: int = 100,
-        tick_penalty: float = 0.002,
+        progress_reward: float = 10.0,       # reward for one full lap of forward progress
+        tick_penalty: float = 0.0005,        # tiny constant time cost (implicit speed pressure)
+        wall_penalty: float = 0.02,          # per tick while touching a wall surface
+        offroad_penalty: float = 0.005,      # per tick on sand / water / void (non-road, non-wall)
+        crash_penalty: float = 0.5,          # scaled by fraction of speed lost in one tick
+        crash_speed_drop: float = 0.3,       # fraction of speed lost in one tick that counts as a crash
+        crash_min_speed: float = 200.0,      # ignore "crashes" below this prior speed
+        turned_around_penalty: float = 0.005,
+        stuck_penalty: float = 1.0,          # terminal penalty when truncated for no progress
         max_ticks_without_progress: int = 300,
+        progress_epsilon: float = 1e-4,      # min new best progress (laps) to reset the stuck timer
     ):
         super().__init__(env)
-        self.checkpoint_reward = checkpoint_reward
-        self.speed_bonus = speed_bonus
-        self.direction_bonus = direction_bonus
-        self.decay_ticks = decay_ticks
+        self.progress_reward = progress_reward
         self.tick_penalty = tick_penalty
+        self.wall_penalty = wall_penalty
+        self.offroad_penalty = offroad_penalty
+        self.crash_penalty = crash_penalty
+        self.crash_speed_drop = crash_speed_drop
+        self.crash_min_speed = crash_min_speed
+        self.turned_around_penalty = turned_around_penalty
+        self.stuck_penalty = stuck_penalty
         self.max_ticks_without_progress = max_ticks_without_progress
+        self.progress_epsilon = progress_epsilon
 
         targets = load_ai_targets(cfg.BASE_DIR.parent / "data/SuperMarioKart-Snes/rom.sfc")
         self.waypoints = TrackWaypoints(targets)
 
-        self.highest_progress = None
+        self._reset_state()
+
+    # ------------------------------------------------------------------ state
+    def _reset_state(self):
+        self.start_progress = None  # in laps
+        self.prev_progress = None   # in laps
+        self.best_progress = None   # in laps
+        self.prev_speed = 0.0
         self.ticks_since_progress = 0
 
-    def _progress(self, info) -> int:
+    # --------------------------------------------------------------- progress
+    def _progress(self, info):
+        """Continuous progress in laps, or None if info is unusable."""
         n = max(info.get("totalCheckpoints", 1), 1)
-        # Note: in Super Mario Kart RAM, lap often starts at 128 (or 0).
-        # Locking in `self.highest_progress` on frame 1 handles any starting lap offset automatically.
-        return info.get("lap", 0) * n + info.get("current_checkpoint", 0)
+        # Lap may start at 128 or 0; we only ever use differences, so the offset cancels.
+        base = info.get("lap", 0) * n + info.get("current_checkpoint", 0)
 
-    def _direction_reward(self, info, decay: float) -> float:
-        """Small reward for driving on the road toward the next waypoint, scaled by time decay."""
-        if self.direction_bonus <= 0.0 or decay <= 0.0:
-            return 0.0
-
-        # No bonus if off-road (64 = road), going backward, or stopped
-        if info.get("surface", 64) != 64 or info.get("isTurnedAround", 0) > 0:
-            return 0.0
-
-        speed = info.get("kart1_speed", 0.0)
-        if speed <= 0:
-            return 0.0
-
+        frac = 0.0
         course = info.get("course")
-        if course is None or not self.waypoints.has_course(course):
-            return 0.0
+        if course is not None and self.waypoints.has_course(course):
+            cp = info.get("current_checkpoint", 0)
+            # ASSUMPTION: ahead=0 is the waypoint of the current checkpoint and ahead=1 the next one.
+            # Verify once: `frac` should sweep ~0 -> ~1 between two checkpoint increments.
+            ax, ay = self.waypoints.target(course, cp, ahead=0)
+            bx, by = self.waypoints.target(course, cp, ahead=1)
+            kx = info.get("kart1_X", 0.0) / 4.0   # /4: sub-pixel storage
+            ky = info.get("kart1_Y", 0.0) / 4.0
+            sx, sy = bx - ax, by - ay
+            seg_len2 = sx * sx + sy * sy
+            if seg_len2 > 1e-6:
+                frac = float(np.clip(((kx - ax) * sx + (ky - ay) * sy) / seg_len2, 0.0, 1.0))
 
-        cp = info.get("current_checkpoint", 0)
-        kx, ky = info.get("kart1_X", 0.0) / 4.0, info.get("kart1_Y", 0.0) / 4.0 # We divide by 4 because of storage "sub-pixel"
-        heading = info.get("kart1_direction", 0.0)
+        return (base + frac) / n, n
 
-        # Aim at the next checkpoint (ahead=1)
-        tx, ty = self.waypoints.target(course, cp, ahead=1)
-        rel_angle = self.waypoints.relative_angle(kx, ky, heading, tx, ty)
-
-        # Only reward when facing toward the waypoint (cos > 0), scaled by speed and time decay
-        alignment = max(0.0, math.cos(rel_angle))
-        norm_speed = min(speed / 1000.0, 1.0)
-
-        return self.direction_bonus * alignment * norm_speed * decay
-
+    # ------------------------------------------------------------------ gym
     def reset(self, **kwargs):
         obs, info = self.env.reset(**kwargs)
-        # Initialize highest_progress to the starting checkpoint so Frame 1 doesn't give a free reward!
-        self.highest_progress = None
-        self.ticks_since_progress = 0
+        self._reset_state()
         return obs, info
 
     def step(self, action):
         obs, _, terminated, truncated, info = self.env.step(action)
-        self.ticks_since_progress += 1
 
-        progress = self._progress(info)
+        progress, n = self._progress(info)
+        speed = float(info.get("kart1_speed", 0.0))
+        surface = info.get("surface", ROAD_SURFACE)
 
-        if self.highest_progress is None:
-            self.highest_progress = progress
+        # First frame: lock in the starting offset, no free reward.
+        if self.prev_progress is None:
+            self.start_progress = self.prev_progress = self.best_progress = progress
+            self.prev_speed = speed
+            info["progress_laps"] = 0.0
+            return obs, 0.0, terminated, truncated, info
 
-        decay = max(0.0, 1.0 - self.ticks_since_progress / self.decay_ticks)
+        # --- Progress (potential-based, symmetric) ---
+        delta = progress - self.prev_progress
+        # Ignore glitches / respawns / lap-counter jumps (> 3 checkpoints in one tick)
+        if abs(delta) * n > 3:
+            delta = 0.0
+        reward = self.progress_reward * delta
+        self.prev_progress = progress
 
-        if progress > self.highest_progress:
-            if progress - self.highest_progress <= 3:
-                reward = self.checkpoint_reward + self.speed_bonus * decay
-                self.highest_progress = progress
-                self.ticks_since_progress = 0
-            else:
-                reward = -self.tick_penalty
+        # --- Stuck detection uses best-ever progress, so wiggling can't reset it ---
+        if progress > self.best_progress + self.progress_epsilon:
+            self.best_progress = progress
+            self.ticks_since_progress = 0
+            info["progress_laps"] = float(self.best_progress - self.start_progress)
         else:
-            reward = -self.tick_penalty + self._direction_reward(info, decay)
+            self.ticks_since_progress += 1
 
+        # --- Small constant time cost ---
+        reward -= self.tick_penalty
+
+        # --- Surface penalties ---
+        if surface == WALL_SURFACE:
+            reward -= self.wall_penalty
+        elif surface != ROAD_SURFACE:
+            reward -= self.offroad_penalty
+
+        if info.get("isTurnedAround", 0) > 0:
+            reward -= self.turned_around_penalty
+
+        # --- Collision: sudden speed loss (generic, works on every track) ---
+        if self.prev_speed > self.crash_min_speed:
+            drop = (self.prev_speed - speed) / self.prev_speed
+            if drop > self.crash_speed_drop:
+                reward -= self.crash_penalty * drop
+        self.prev_speed = speed
+
+        # --- Stuck truncation with terminal penalty ---
         if self.ticks_since_progress >= self.max_ticks_without_progress:
             truncated = True
             info["TimeLimit.truncated"] = not terminated
+            info["termination_reason"] = info.get("termination_reason") or "stuck"
+            reward -= self.stuck_penalty
 
         return obs, reward, terminated, truncated, info

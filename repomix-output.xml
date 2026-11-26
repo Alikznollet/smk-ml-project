@@ -1,0 +1,4414 @@
+This file is a merged representation of a subset of the codebase, containing files not matching ignore patterns, combined into a single document by Repomix.
+
+<file_summary>
+This section contains a summary of this file.
+
+<purpose>
+This file contains a packed representation of a subset of the repository's contents that is considered the most important context.
+It is designed to be easily consumable by AI systems for analysis, code review,
+or other automated processes.
+</purpose>
+
+<file_format>
+The content is organized as follows:
+1. This summary section
+2. Repository information
+3. Directory structure
+4. Repository files (if enabled)
+5. Multiple file entries, each consisting of:
+  - File path as an attribute
+  - Full contents of the file
+</file_format>
+
+<usage_guidelines>
+- This file should be treated as read-only. Any changes should be made to the
+  original repository files, not this packed version.
+- When processing this file, use the file path to distinguish
+  between different files in the repository.
+- Be aware that this file may contain sensitive information. Handle it with
+  the same level of security as you would the original repository.
+</usage_guidelines>
+
+<notes>
+- Some files may have been excluded based on .gitignore rules and Repomix's configuration
+- Binary files are not included in this packed representation. Please refer to the Repository Structure section for a complete list of file paths, including binary files
+- Files matching these patterns are excluded: models
+- Files matching patterns in .gitignore are excluded
+- Files matching default ignore patterns are excluded
+- Files are sorted by Git change count (files with more changes are at the bottom)
+</notes>
+
+</file_summary>
+
+<directory_structure>
+data/
+  SuperMarioKart-Snes/
+    BowserCastle_M.state
+    BowserCastle2_M.state
+    BowserCastle3_M.state
+    ChocoIsland_M.state
+    ChocoIsland.state
+    ChocoIsland2_M.state
+    data.json
+    DonutPlains_M.state
+    DonutPlains2_M.state
+    DonutPlains3_M.state
+    ff.state
+    GhostValley_M.state
+    GhostValley2_M.state
+    GhostValley3_M.state
+    KoopaBeach_M.state
+    KoopaBeach2_M.state
+    MarioCircuit_B.state
+    MarioCircuit_M_50cc.state
+    MarioCircuit_M.state
+    MarioCircuit2_M.state
+    MarioCircuit3_M.state
+    MarioCircuit4_M.state
+    metadata.json
+    MushroomCup.state
+    Notes.txt
+    RainbowRoad_DK.state
+    RainbowRoad_M.state
+    rgege.state
+    rom.sha
+    scenario.json
+    script.lua
+    speed_less.json
+    speed.json
+    VanillaLake_M.state
+    VanillaLake2_M.state
+src/
+  callbacks/
+    track_logging.py
+  config/
+    config.py
+  modes/
+    evaluate.py
+    play.py
+    pre_training.py
+    train.py
+  rendering/
+    widgets/
+      action_probability_widget.py
+      controller_state_widget.py
+      critic_value_widget.py
+      game_screen_widget.py
+      ram_state_widget.py
+      recorder_widget.py
+      reward_plot_widget.py
+      speedometer_widget.py
+    dashboard.py
+    dpg_widget.py
+  utils/
+    rom_reader.py
+    rom_tables.py
+    track_geometry.py
+    utils.py
+  wrappers/
+    action_wrappers.py
+    frameskip.py
+    obs_wrappers.py
+    reward_wrappers.py
+    state_wrappers.py
+    termination_wrappers.py
+  main.py
+.gitignore
+.python-version
+pyproject.toml
+README.md
+TODO.md
+</directory_structure>
+
+<files>
+This section contains the contents of the repository's files.
+
+<file path="src/rendering/widgets/action_probability_widget.py">
+import dearpygui.dearpygui as dpg
+import numpy as np
+from collections import deque
+from src.rendering.dpg_widget import DPGWidget
+
+class ActionProbabilityWidget(DPGWidget):
+    """Displays progress bars for the network's top 3 action choices."""
+    def __init__(self):
+        self.bars = []
+
+    def build(self, parent_tag: str):
+        with dpg.group(parent=parent_tag):
+            dpg.add_text("ACTION CONFIDENCE", color=(50, 200, 250))
+            for i in range(3):
+                tag = f"prob_bar_{i}_{id(self)}"
+                self.bars.append(tag)
+                # DPG progress bars take a value from 0.0 to 1.0
+                dpg.add_progress_bar(tag=tag, width=-1, default_value=0.0, overlay="Action ID: -- (0%)")
+            dpg.add_spacer(height=5)
+
+    def update(self, obs: np.ndarray, action: np.ndarray, info: dict, reward: float):
+        probs = info.get("action_probs", [])
+        if len(probs) > 0:
+            # Get indices of the top 3 highest probabilities
+            top_3_idx = np.argsort(probs)[-3:][::-1]
+            
+            for i, action_idx in enumerate(top_3_idx):
+                prob_val = probs[action_idx]
+                overlay_text = f"Action ID: {action_idx} ({prob_val * 100:.1f}%)"
+                dpg.set_value(self.bars[i], float(prob_val))
+                dpg.configure_item(self.bars[i], overlay=overlay_text)
+</file>
+
+<file path="src/rendering/widgets/controller_state_widget.py">
+import numpy as np
+import dearpygui.dearpygui as dpg
+from src.rendering.dpg_widget import DPGWidget
+
+class ControllerStateWidget(DPGWidget):
+    def __init__(self):
+        self.btns = ["B", "Y", "SELECT", "START", "UP", "DOWN", "LEFT", "RIGHT", "A", "X", "L", "R"]
+        self.btn_idx = {btn: i for i, btn in enumerate(self.btns)}
+        self.tags = {btn: f"ctrl_draw_{btn}_{id(self)}" for btn in self.btns}
+
+    def build(self, parent_tag: str):
+        with dpg.group(parent=parent_tag):
+            dpg.add_text("LIVE CONTROLLER INPUTS", color=(150, 250, 250))
+            dpg.add_separator()
+
+            # Create a drawing canvas
+            with dpg.drawlist(width=320, height=140):
+                # Controller Shell Background
+                dpg.draw_rectangle((10, 20), (310, 130), color=(100, 100, 100), fill=(40, 40, 40), rounding=40)
+
+                # --- BUMPERS ---
+                dpg.draw_rectangle((40, 10), (100, 25), tag=self.tags["L"], color=(0,0,0), fill=(80,80,80), rounding=5)
+                dpg.draw_text((65, 8), "L", size=14)
+                
+                dpg.draw_rectangle((220, 10), (280, 25), tag=self.tags["R"], color=(0,0,0), fill=(80,80,80), rounding=5)
+                dpg.draw_text((245, 8), "R", size=14)
+
+                # --- D-PAD (Left Side) ---
+                dpg.draw_rectangle((60, 45), (80, 65), tag=self.tags["UP"], color=(0,0,0), fill=(80,80,80))
+                dpg.draw_rectangle((60, 85), (80, 105), tag=self.tags["DOWN"], color=(0,0,0), fill=(80,80,80))
+                dpg.draw_rectangle((40, 65), (60, 85), tag=self.tags["LEFT"], color=(0,0,0), fill=(80,80,80))
+                dpg.draw_rectangle((80, 65), (100, 85), tag=self.tags["RIGHT"], color=(0,0,0), fill=(80,80,80))
+                dpg.draw_rectangle((60, 65), (80, 85), color=(0,0,0), fill=(80,80,80)) # Center gap filler
+
+                # --- MIDDLE (Select / Start) ---
+                dpg.draw_rectangle((120, 80), (145, 90), tag=self.tags["SELECT"], color=(0,0,0), fill=(80,80,80), rounding=4)
+                dpg.draw_text((118, 95), "SEL", size=11)
+                
+                dpg.draw_rectangle((165, 80), (190, 90), tag=self.tags["START"], color=(0,0,0), fill=(80,80,80), rounding=4)
+                dpg.draw_text((163, 95), "SRT", size=11)
+
+                # --- FACE BUTTONS (Right Side Diamond) ---
+                dpg.draw_circle((250, 50), 12, tag=self.tags["X"], color=(0,0,0), fill=(80,80,80))
+                dpg.draw_text((245, 43), "X", size=14)
+                
+                dpg.draw_circle((250, 100), 12, tag=self.tags["B"], color=(0,0,0), fill=(80,80,80))
+                dpg.draw_text((245, 93), "B", size=14)
+                
+                dpg.draw_circle((225, 75), 12, tag=self.tags["Y"], color=(0,0,0), fill=(80,80,80))
+                dpg.draw_text((220, 68), "Y", size=14)
+                
+                dpg.draw_circle((275, 75), 12, tag=self.tags["A"], color=(0,0,0), fill=(80,80,80))
+                dpg.draw_text((270, 68), "A", size=14)
+
+    def update(self, obs: np.ndarray, action: np.ndarray, info: dict, reward: float):
+        if isinstance(action, np.ndarray) and action.size >= 12:
+            for btn, idx in self.btn_idx.items():
+                is_pressed = action[idx] > 0
+                # Neon green if pressed, dull gray if resting
+                color = (50, 255, 50, 255) if is_pressed else (80, 80, 80, 255)
+                
+                # In DPG drawlists, we update the 'fill' property
+                dpg.configure_item(self.tags[btn], fill=color)
+</file>
+
+<file path="src/rendering/widgets/critic_value_widget.py">
+import dearpygui.dearpygui as dpg
+import numpy as np
+from collections import deque
+from src.rendering.dpg_widget import DPGWidget
+
+class CriticValueWidget(DPGWidget):
+    """Scrolling line plot displaying the AI's real-time future reward prediction."""
+    def __init__(self, max_frames: int = 300):
+        self.max_frames = max_frames
+        self.x_data = deque(maxlen=max_frames)
+        self.y_data = deque(maxlen=max_frames)
+        self.frame_step = 0
+        
+        self.plot_tag = f"plot_critic_{id(self)}"
+        self.xaxis_tag = f"xaxis_critic_{id(self)}"
+        self.yaxis_tag = f"yaxis_critic_{id(self)}"
+        self.series_tag = f"series_critic_{id(self)}"
+
+    def build(self, parent_tag: str):
+        with dpg.group(parent=parent_tag):
+            dpg.add_text("CRITIC VALUE (ANXIETY)", color=(200, 100, 250))
+            with dpg.plot(height=120, width=-1, tag=self.plot_tag):
+                dpg.add_plot_axis(dpg.mvXAxis, show=False, tag=self.xaxis_tag)
+                with dpg.plot_axis(dpg.mvYAxis, tag=self.yaxis_tag):
+                    dpg.add_line_series([], [], tag=self.series_tag)
+
+    def update(self, obs: np.ndarray, action: np.ndarray, info: dict, reward: float):
+        value = info.get("critic_value", 0.0)
+        self.frame_step += 1
+        self.x_data.append(self.frame_step)
+        self.y_data.append(value)
+        
+        dpg.set_value(self.series_tag, [list(self.x_data), list(self.y_data)])
+        dpg.fit_axis_data(self.yaxis_tag)
+        dpg.fit_axis_data(self.xaxis_tag)
+</file>
+
+<file path="src/rendering/widgets/game_screen_widget.py">
+from src.rendering.dpg_widget import DPGWidget
+import numpy as np
+import dearpygui.dearpygui as dpg
+
+class GameScreenWidget(DPGWidget):
+	def __init__(self, frame_height: int, frame_width: int, scale: int = 2):
+		self.h = frame_height
+		self.w = frame_width
+		self.scale = scale
+		self.texture_tag = f"tex_game_{id(self)}"
+		self.image_tag = f"img_game_{id(self)}"
+		self.parent_tag = None
+
+	def _format_frame(self, obs: np.ndarray) -> np.ndarray:
+		# Convert RGB uint8 to normalized RGBA float32 flat buffer
+		img = obs.astype(np.float32) / 255.0
+		alpha = np.ones((self.h, self.w, 1), dtype=np.float32)
+		return np.concatenate((img, alpha), axis=2).flatten()
+
+	def build(self, parent_tag: str):
+		self.parent_tag = parent_tag
+		# Create blank initial texture in the texture registry
+		blank = np.zeros(self.h * self.w * 4, dtype=np.float32)
+		with dpg.texture_registry(show=False):
+			dpg.add_dynamic_texture(
+				width=self.w, height=self.h,
+				default_value=blank, tag=self.texture_tag
+			)
+		dpg.add_image(
+			self.texture_tag,
+			parent=parent_tag, 
+			tag=self.image_tag
+		)
+
+	def update(self, obs: np.ndarray, action: np.ndarray, info: dict, reward: float):
+		dpg.set_value(self.texture_tag, self._format_frame(obs))
+
+		# --- DYNAMIC AUTO-SCALING ---
+		# 1. Ask DPG how big the window currently is
+		# We subtract a few pixels to account for the window's borders and title bar
+		rect_size = dpg.get_item_rect_size(self.parent_tag)
+		avail_w = rect_size[0]
+		avail_h = rect_size[1]
+
+		if avail_w > 0 and avail_h > 0:
+			# 2. Calculate the absolute largest scale we can use without distorting Mario
+			scale = min(avail_w / self.w, avail_h / self.h)
+			
+			new_w = int(self.w * scale)
+			new_h = int(self.h * scale)
+			
+			# 3. Force the image to stretch to the new dimensions
+			dpg.configure_item(self.image_tag, width=new_w, height=new_h)
+</file>
+
+<file path="src/rendering/widgets/ram_state_widget.py">
+import dearpygui.dearpygui as dpg
+import numpy as np
+from src.rendering.dpg_widget import DPGWidget
+
+TERRAIN_MAP = {
+    20: ("Unused Power-Up Square", (255, 235, 50)),   # Bright Yellow
+    34: ("Deep Water", (20, 50, 180)),                # Dark Blue
+    64: ("Main Road / Rainbow Road", (120, 120, 120)),# Asphalt Gray
+    68: ("Bowser Castle", (110, 90, 100)),            # Dark Stone Red
+    70: ("Doughnut Plains Track", (190, 150, 100)),   # Clay Brown
+    74: ("Koopa Beach Sand", (240, 220, 150)),        # Sandy Yellow
+    76: ("Choco Island Track", (140, 70, 20)),        # Chocolate Brown
+    78: ("Rough Bit / Ice", (170, 190, 210)),         # Pale Icy Blue
+    80: ("Choco Island Bridges", (160, 100, 50)),     # Wood Brown
+    82: ("Choco Rough Track", (110, 50, 10)),         # Dark Chocolate
+    84: ("Mario Circuit Off-Road", (150, 120, 70)),   # Dirt Brown
+    86: ("Choco Island Off-Road", (80, 30, 0)),       # Deep Mud Brown
+    88: ("Snow", (240, 240, 255)),                    # Bright White
+    90: ("Grass / Bushes", (50, 200, 50)),            # Vibrant Green
+    92: ("Shallow Water", (100, 180, 250)),           # Cyan / Light Blue
+    94: ("Mud Puddle", (60, 40, 20))                  # Sludge Brown
+}
+
+class RamStateWidget(DPGWidget):
+    """Reads raw SNES memory directly from the stable-retro info dict."""
+    def __init__(self):
+        self.tag_lap = f"ram_lap_{id(self)}"
+        self.tag_coins = f"ram_coins_{id(self)}"
+        self.tag_terrain = f"ram_terrain_{id(self)}"
+
+    def build(self, parent_tag: str):
+        with dpg.group(parent=parent_tag):
+            dpg.add_text("SNES RAM STATE", color=(250, 200, 50))
+            dpg.add_separator()
+            with dpg.group(horizontal=True):
+                dpg.add_text("Lap:", color=(150, 150, 150))
+                dpg.add_text("--", tag=self.tag_lap)
+                
+                dpg.add_spacer(width=20)
+                dpg.add_text("Coins:", color=(150, 150, 150))
+                dpg.add_text("--", tag=self.tag_coins)
+
+            with dpg.group(horizontal=True):
+                dpg.add_text("Terrain State:", color=(150, 150, 150))
+                dpg.add_text("UNKNOWN", tag=self.tag_terrain)
+            dpg.add_spacer(height=10)
+
+    def update(self, obs: np.ndarray, action: np.ndarray, info: dict, reward: float):
+        dpg.set_value(self.tag_lap, str(info.get("lap", 128) - 127))
+        dpg.set_value(self.tag_coins, str(info.get("coins", 0)))
+        
+        # SNES Mario Kart usually flags off-road vs on-track in the emulator data
+        # If your retro data.json doesn't expose this yet, it will just default safely.
+        terrain_val = info.get("surface", 0)
+        terrain_str, color = TERRAIN_MAP.get(terrain_val, ("UNKNOWN", (255, 0, 0)))
+        dpg.set_value(self.tag_terrain, terrain_str)
+        dpg.configure_item(self.tag_terrain, color=color)
+</file>
+
+<file path="src/rendering/widgets/reward_plot_widget.py">
+import dearpygui.dearpygui as dpg
+import numpy as np
+from collections import deque
+from src.rendering.dpg_widget import DPGWidget
+
+class RewardPlotWidget(DPGWidget):
+    """Scrolling line plot displaying instantaneous step reward."""
+    def __init__(self, max_frames: int = 300):
+        self.max_frames = max_frames
+        self.x_data = deque(maxlen=max_frames)
+        self.y_data = deque(maxlen=max_frames)
+        self.frame_step = 0
+        
+        self.xaxis_tag = f"xaxis_reward_{id(self)}"
+        self.yaxis_tag = f"yaxis_reward_{id(self)}"
+        self.series_tag = f"series_reward_{id(self)}"
+
+    def build(self, parent_tag: str):
+        with dpg.group(parent=parent_tag):
+            dpg.add_text("INSTANTANEOUS REWARD", color=(100, 250, 100))
+            with dpg.plot(height=100, width=-1):
+                dpg.add_plot_axis(dpg.mvXAxis, show=False, tag=self.xaxis_tag)
+                with dpg.plot_axis(dpg.mvYAxis, tag=self.yaxis_tag):
+                    dpg.add_line_series([], [], tag=self.series_tag)
+            dpg.add_spacer(height=5)
+
+    def update(self, obs: np.ndarray, action: np.ndarray, info: dict, reward: float):
+        self.frame_step += 1
+        self.x_data.append(self.frame_step)
+        self.y_data.append(reward)
+        
+        dpg.set_value(self.series_tag, [list(self.x_data), list(self.y_data)])
+        dpg.fit_axis_data(self.yaxis_tag)
+        dpg.fit_axis_data(self.xaxis_tag)
+</file>
+
+<file path="src/rendering/widgets/speedometer_widget.py">
+from src.rendering.dpg_widget import DPGWidget
+import numpy as np
+import dearpygui.dearpygui as dpg
+
+class SpeedometerWidget(DPGWidget):
+	def __init__(self, expected_max_speed: float = 1200.0, history_len: int = 150):
+		# We track max speed to normalize the progress bar gauge (0.0 to 1.0)
+		self.max_speed = expected_max_speed
+		
+		# Unique DPG tags based on instance ID to prevent collisions
+		self.txt_tag = f"spd_txt_{id(self)}"
+		self.bar_tag = f"spd_bar_{id(self)}"
+		self.plot_tag = f"spd_plot_{id(self)}"
+
+	def build(self, parent_tag: str):
+		with dpg.group(parent=parent_tag):
+			dpg.add_text("SPEEDOMETER", color=(50, 250, 150))
+			dpg.add_separator()
+			
+			# 1. Digital Readout
+			dpg.add_text("Current Speed: 0", tag=self.txt_tag)
+			
+			dpg.add_spacer(height=5)
+			
+			# 2. Instant RPM/Throttle Gauge (Fills up as kart accelerates)
+			# width=-1 forces it to span the entire width of its parent window
+			dpg.add_progress_bar(
+				tag=self.bar_tag, 
+				default_value=0.0, 
+				width=-1, 
+				height=20,
+				overlay="Acceleration"
+			)
+			
+	def update(self, obs: np.ndarray, action: np.ndarray, info: dict, reward: float):
+		# Extract raw speed from RAM
+		speed = float(info.get('kart1_speed', 0))
+		
+		# 1. Update text
+		dpg.set_value(self.txt_tag, f"Current Speed: {int(speed)}")
+		
+		# 2. Update horizontal gauge
+		# Clamp the value between 0.0 and 1.0 so the bar doesn't break if speed spikes
+		normalized_speed = max(0.0, min(speed / self.max_speed, 1.0))
+		dpg.set_value(self.bar_tag, normalized_speed)
+</file>
+
+<file path="src/rendering/dpg_widget.py">
+import dearpygui.dearpygui as dpg
+import numpy as np
+from abc import ABC, abstractmethod
+from enum import Enum
+import cv2
+import src.config.config as cfg
+import datetime
+
+class Dock(Enum):
+	GAME = "col_game"
+	TELEMETRY = "col_telemetry"
+
+class DPGWidget(ABC):
+	@abstractmethod
+	def build(self, parent_tag: str):
+		pass
+
+	def update(self, obs: np.ndarray, action: np.ndarray, info: dict, reward: float):
+		pass
+</file>
+
+<file path="src/utils/rom_reader.py">
+"""Game-agnostic helpers for reading structured data out of a ROM image.
+
+Nothing in here knows about Super Mario Kart. A game-specific module describes
+*where* data lives (see smk_rom_tables.py); this module knows *how* to read it.
+
+To pull out a new kind of data:
+    1. describe one record with a RecordLayout (struct format + field names),
+    2. list where each instance lives in a RomTable (key -> (address, length in bytes)),
+    3. call table.read(rom, key) or table.read_all(rom).
+"""
+from __future__ import annotations
+
+import struct
+from collections import namedtuple
+from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
+from typing import Mapping
+
+COPIER_HEADER_SIZE = 0x200  # some .smc/.sfc dumps carry a 512-byte copier header
+
+
+class Rom:
+    """Read-only ROM image.
+
+    Addresses are offsets into the *headerless* ROM, which is what ROM-hacking docs use.
+    A copier header, if present, is detected from the file size and skipped.
+    """
+
+    def __init__(self, data: bytes, header_size: int | None = None):
+        if header_size is None:
+            header_size = COPIER_HEADER_SIZE if len(data) % 0x400 == COPIER_HEADER_SIZE else 0
+        self.header_size = header_size
+        self._data = bytes(data[header_size:])
+
+    @classmethod
+    def load(cls, path, header_size: int | None = None) -> "Rom":
+        """Load a ROM from disk. Repeated calls with the same arguments reuse the parsed image."""
+        return _load(str(Path(path).resolve()), header_size)
+
+    def __len__(self) -> int:
+        return len(self._data)
+
+    def read(self, address: int, length: int) -> bytes:
+        if address < 0 or length < 0 or address + length > len(self._data):
+            raise ValueError(
+                f"read of {length} bytes at 0x{address:X} is outside the ROM (size 0x{len(self._data):X})"
+            )
+        return self._data[address:address + length]
+
+    def u8(self, address: int) -> int:
+        return self.read(address, 1)[0]
+
+    def u16(self, address: int) -> int:
+        return int.from_bytes(self.read(address, 2), "little")
+
+    def u24(self, address: int) -> int:
+        return int.from_bytes(self.read(address, 3), "little")
+
+
+@lru_cache(maxsize=None)
+def _load(path: str, header_size: int | None) -> Rom:
+    with open(path, "rb") as f:
+        return Rom(f.read(), header_size)
+
+
+@dataclass(frozen=True)
+class RecordLayout:
+    """One fixed-size binary record.
+
+    fmt     struct format string, little-endian recommended, e.g. "<BBB"
+    fields  one name per value in fmt
+    """
+    name: str
+    fmt: str
+    fields: tuple[str, ...]
+
+    def __post_init__(self):
+        n_values = len(struct.unpack(self.fmt, bytes(struct.calcsize(self.fmt))))
+        if n_values != len(self.fields):
+            raise ValueError(f"{self.name}: format '{self.fmt}' has {n_values} values but {len(self.fields)} field names")
+
+    @property
+    def size(self) -> int:
+        return struct.calcsize(self.fmt)
+
+
+def read_records(rom: Rom, address: int, length: int, layout: RecordLayout) -> tuple:
+    """Read `length` bytes at `address` as a tuple of `layout` records.
+
+    Raises if the length isn't a whole number of records, so a wrong record size
+    fails loudly instead of silently misaligning everything after the first entry.
+    """
+    if length % layout.size:
+        raise ValueError(
+            f"{length} bytes at 0x{address:X} is not a whole number of {layout.size}-byte '{layout.name}' records"
+        )
+    record = namedtuple(layout.name, layout.fields)
+    return tuple(record(*values) for values in struct.iter_unpack(layout.fmt, rom.read(address, length)))
+
+
+@dataclass(frozen=True, eq=False)
+class RomTable:
+    """A family of same-layout record lists, one per key (e.g. one list per course).
+
+    entries  key -> (address, length in bytes)
+    """
+    name: str
+    layout: RecordLayout
+    entries: Mapping[int, tuple[int, int]]
+
+    def read(self, rom: Rom, key: int) -> tuple:
+        address, length = self.entries[key]
+        return read_records(rom, address, length, self.layout)
+
+    def read_all(self, rom: Rom) -> dict[int, tuple]:
+        return {key: self.read(rom, key) for key in self.entries}
+</file>
+
+<file path="src/utils/rom_tables.py">
+"""Where Super Mario Kart keeps its data (addresses only; reading lives in rom_reader.py).
+
+Sources: https://epicedit.stifu.fr/smk_doc/  (pack3.htm, pack3-trackd.htm, pack7-ai.htm)
+"""
+from __future__ import annotations
+
+from functools import lru_cache
+
+from .rom_reader import RecordLayout, Rom, RomTable
+
+# Course ids follow the game's internal track order (the track map table at 0x1EB5B).
+# This is an inference: pack7-ai.htm just says "following the track order", but the order
+# lines up with the battle entries (the odd one out, Battle Course 3, comes first among the
+# battle courses in that table). Check that RAM `course` uses this numbering in a real run.
+COURSE_NAMES = {
+    0: "Mario Circuit 3", 1: "Ghost Valley 2", 2: "Donut Plains 2", 3: "Bowser Castle 2",
+    4: "Vanilla Lake 2", 5: "Rainbow Road", 6: "Koopa Beach 2", 7: "Mario Circuit 1",
+    8: "Ghost Valley 3", 9: "Bowser Castle 3", 10: "Choco Island 2", 11: "Donut Plains 3",
+    12: "Vanilla Lake 1", 13: "Koopa Beach 1", 14: "Mario Circuit 4", 15: "Mario Circuit 2",
+    16: "Ghost Valley 1", 17: "Bowser Castle 1", 18: "Choco Island 1", 19: "Donut Plains 1",
+    20: "Battle Course 3", 21: "Battle Course 4", 22: "Battle Course 1", 23: "Battle Course 2",
+}
+
+# course -> (zones address, targets address, targets length in bytes)   [pack7-ai.htm]
+_AI_DATA = {
+    0: (0x60ECB, 0x60F5A, 90),    1: (0x61BED, 0x61CA9, 111),  2: (0x618EC, 0x6198E, 99),
+    3: (0x619F1, 0x61AA1, 105),   4: (0x617D9, 0x61883, 105),  5: (0x61B0A, 0x61B96, 72),
+    6: (0x606F3, 0x607C7, 135),   7: (0x6084E, 0x6090B, 111),  8: (0x6097D, 0x60ABE, 198),
+    9: (0x60526, 0x6063F, 120),  10: (0x61573, 0x61626, 108), 11: (0x612B6, 0x61348, 87),
+    12: (0x614B0, 0x61528, 69),  13: (0x6111D, 0x6121D, 153), 14: (0x61692, 0x6175E, 123),
+    15: (0x6139F, 0x61447, 105), 16: (0x60DD2, 0x60E6E, 75),  17: (0x60FB4, 0x61093, 138),
+    18: (0x60B84, 0x60C16, 87),  19: (0x60C6D, 0x60D48, 138),
+    20: (0x61DBF, 0x61E01, 39),  21: (0x61D1E, 0x61D83, 60),  22: (0x61D1E, 0x61D83, 60),
+    23: (0x61D1E, 0x61D83, 60),
+}
+
+# The doc gives each target list's length in bytes but not the record format. Every length is a
+# multiple of 3 (and many are odd, so 2-byte x/y pairs can't be right), hence 3-byte records are the
+# working assumption: x, y, plus one byte whose meaning is unknown to me. If the points don't trace the
+# track, this is the one line to change.
+AI_TARGET = RecordLayout("AiTarget", "<BBB", ("x", "y", "extra"))
+
+AI_TARGETS = RomTable(
+    "ai_targets",
+    AI_TARGET,
+    {course: (targets, length) for course, (_zones, targets, length) in _AI_DATA.items()},
+)
+
+# Where each course's AI zone data starts (format not documented on the pages I read).
+AI_ZONE_ADDRESSES = {course: zones for course, (zones, _targets, _length) in _AI_DATA.items()}
+
+# Example of adding another table: lap line coordinates, 6 bytes per GP track (pack3.htm).
+# Track order for this one is not stated unambiguously and the field meaning is unknown.
+LAP_LINES = RomTable(
+    "lap_lines",
+    RecordLayout("LapLine", "<6B", tuple(f"b{i}" for i in range(6))),
+    {track: (0x180D4 + 6 * track, 6) for track in range(20)},
+)
+
+
+@lru_cache(maxsize=None)
+def load_ai_targets(rom_path) -> dict[int, tuple]:
+    """course -> tuple of AiTarget(x, y, extra) in ROM units. Cached; treat as read-only."""
+    return AI_TARGETS.read_all(Rom.load(rom_path))
+
+
+def read_ai_zone_bytes(rom: Rom, course: int) -> bytes:
+    """Raw zone bytes for a course, assuming they end where the target list begins."""
+    zones, targets, _ = _AI_DATA[course]
+    return rom.read(zones, targets - zones)
+</file>
+
+<file path="src/utils/track_geometry.py">
+"""Waypoint maths on top of ROM-derived track data. No gym, no ROM parsing."""
+from __future__ import annotations
+
+import math
+from typing import Iterable, Mapping, Sequence
+
+
+class TrackWaypoints:
+    """Per-course waypoint list plus the geometry the wrappers need.
+
+    targets       course_id -> sequence of records with .x and .y (see smk_rom_tables.load_ai_targets)
+    scale         ROM units -> units of kart1_X / kart1_Y. Unverified (8 = "tiles to pixels");
+                  find the right value with diagnose_alignment().
+    index_offset  which waypoint is "next" for a given current_checkpoint
+                  (0 -> targets[cp], 1 -> targets[cp + 1]). Also found by diagnose_alignment().
+    angle_sign / angle_offset
+                  fix the heading convention if the relative angle isn't ~0 when the kart drives
+                  straight at the target (angle_sign=-1 flips direction, angle_offset is radians).
+    """
+
+    def __init__(self, targets: Mapping[int, Sequence], scale: float = 8.0, index_offset: int = 0,
+                 angle_sign: float = 1.0, angle_offset: float = 0.0):
+        self.scale = scale
+        self.index_offset = index_offset
+        self.angle_sign = angle_sign
+        self.angle_offset = angle_offset
+        self._points = {
+            course: tuple((r.x * scale, r.y * scale) for r in records)
+            for course, records in targets.items()
+        }
+
+    def has_course(self, course: int) -> bool:
+        return len(self._points.get(course, ())) > 0
+
+    def count(self, course: int) -> int:
+        return len(self._points.get(course, ()))
+
+    def target(self, course: int, checkpoint: int, ahead: int = 0) -> tuple[float, float]:
+        """Waypoint `ahead` steps past the current one, wrapping around the lap."""
+        points = self._points[course]
+        return points[(checkpoint + self.index_offset + ahead) % len(points)]
+
+    def heading_to_angle(self, heading: float) -> float:
+        """Kart heading byte (0-255 covers a full turn, so divide by 256) -> radians."""
+        return self.angle_sign * heading / 256.0 * 2.0 * math.pi + self.angle_offset
+
+    def relative_angle(self, kart_x: float, kart_y: float, heading: float, tx: float, ty: float) -> float:
+        """Angle from the kart's facing to the target, in [-pi, pi). 0 = straight ahead."""
+        to_target = math.atan2(ty - kart_y, tx - kart_x)
+        diff = to_target - self.heading_to_angle(heading)
+        return (diff + math.pi) % (2.0 * math.pi) - math.pi
+
+
+def diagnose_alignment(targets: Mapping[int, Sequence],
+                       samples: Iterable[tuple[int, int, float, float]],
+                       scales: Sequence[float] = (0.25, 0.5, 1, 2, 4, 8, 16),
+                       offsets: Sequence[int] = range(-3, 4)) -> list[tuple[float, float, int]]:
+    """Find which (scale, index_offset) makes the ROM waypoints line up with the real kart.
+
+    samples  (course, current_checkpoint, kart1_X, kart1_Y) recorded at the moment
+             current_checkpoint increments, over a clean lap or two.
+    Returns  [(mean_distance, scale, index_offset), ...] best first. A clear winner with a small mean
+             distance (a few tens of units) means the parsing is right; if everything is large and
+             similar, the record layout or the course numbering is wrong.
+    """
+    samples = list(samples)
+    results = []
+    for scale in scales:
+        for offset in offsets:
+            wp = TrackWaypoints(targets, scale=scale, index_offset=offset)
+            dists = [
+                math.hypot(wp.target(course, cp)[0] - x, wp.target(course, cp)[1] - y)
+                for course, cp, x, y in samples
+            ]
+            results.append((sum(dists) / len(dists), scale, offset))
+    return sorted(results)
+</file>
+
+<file path="TODO.md">
+- Make the hybrid RAM and Vision mode put more emphasis on the RAM by scaling it up a bit. This is optional only for when it seems like the ram is not making any influence on the hybrid setup.
+
+- Add and use a feature called "track randomization" during training to have the AI train on random tracks during it's whole training. This way it should be able to generalize way more quickly and efficiently.
+
+- Automatically optimize PPO hyperparameters using a library.
+
+- Clean up the codebase?
+
+- Make up a clear plan of documentation so we can start making graphs sooner than later.
+</file>
+
+<file path="data/SuperMarioKart-Snes/data.json">
+{
+  "info": {
+    "CameraX": {
+      "address": 141,
+      "type": "|u1"
+    },
+    "DrivingMode": {
+      "address": 58,
+      "type": "|u1"
+    },
+    "GameMode": {
+      "address": 54,
+      "type": "|u1"
+    },
+    "KartState": {
+      "address": 4112,
+      "type": "|u1"
+    },
+    "LakituTimer": {
+      "address": 7224,
+      "type": "|u1"
+    },
+    "MenuOption": {
+      "address": 133,
+      "type": "|u1"
+    },
+    "Some_KartX": {
+      "address": 4124,
+      "type": "|u1"
+    },
+    "StateTimer": {
+      "address": 7660,
+      "type": "|u1"
+    },
+    "StateTimerHigh": {
+      "address": 7661,
+      "type": "|u1"
+    },
+    "coins": {
+      "address": 3584,
+      "type": "=u1"
+    },
+    "course": {
+      "address": 292,
+      "type": "|u1"
+    },
+    "currMiliSec": {
+      "address": 256,
+      "type": "<d2"
+    },
+    "currMin": {
+      "address": 260,
+      "type": "<d2"
+    },
+    "currSec": {
+      "address": 258,
+      "type": "<d2"
+    },
+    "currTest": {
+      "address": 255,
+      "type": "<d4"
+    },
+    "current_checkpoint": {
+      "address": 4316,
+      "type": "|u1"
+    },
+    "getFrame": {
+      "address": 56,
+      "type": "<i2"
+    },
+    "getGameMode": {
+      "address": 181,
+      "type": "|u1"
+    },
+    "isTurnedAround": {
+      "address": 267,
+      "type": "|u1"
+    },
+    "item_box": {
+      "address": 3440,
+      "type": "|u1"
+    },
+    "kart1_X": {
+      "address": 136,
+      "type": "<i2"
+    },
+    "kart1_Y": {
+      "address": 140,
+      "type": "<i2"
+    },
+    "kart1_direction": {
+      "address": 149,
+      "type": "|u1"
+    },
+    "kart1_speed": {
+      "address": 4330,
+      "type": "<i2"
+    },
+    "lap": {
+      "address": 4289,
+      "type": "|u1"
+    },
+    "lapsize": {
+      "address": 328,
+      "type": "|u1"
+    },
+    "rank": {
+      "address": 4160,
+      "type": "|u1"
+    },
+    "surface": {
+      "address": 4270,
+      "type": "|u1"
+    },
+    "test4": {
+      "address": 8387503,
+      "type": "<u2"
+    },
+    "totalCheckpoints": {
+      "address": 328,
+      "type": "|u1"
+    }
+  }
+}
+</file>
+
+<file path="data/SuperMarioKart-Snes/metadata.json">
+{
+    "default_state": "MarioCircuit_M.state"
+
+  }
+</file>
+
+<file path="data/SuperMarioKart-Snes/Notes.txt">
+### FROM Sethbling MarIQ lua files
+function getLap()
+	return mainmemory.readbyte(0x10C1)-128
+end
+
+ButtonNames = {
+	"Left",
+	"Right",
+	"B",
+}
+
+
+##setup -> bytes
+local MenuOption = 0x85
+local Lap = 0x10C1
+local KartX = 0x101C
+local KartState = 0x1010
+local StateTimer = 0x1DEC
+local StateTimerHigh = 0x1DED
+local LakituTimer = 0x1C38
+local GameMode = 0x36
+local DrivingMode = 0x3A
+local CameraX = 0x8D
+
+##show rewards
+function getCheckpoint()
+	local checkpoint = mainmemory.readbyte(0x0010DC)
+	local lapsize = mainmemory.readbyte(0x000148)
+	local lap = mainmemory.readbyte(0x0010C1)-128
+	local rank = mainmemory.readbyte(0x1040)/2+1
+
+	return checkpoint + (lap)*lapsize
+end
+
+
+####
+
+###smkscreen (weird)
+FirstMap = 0x00
+LastMap = 0x13
+NumMaps = LastMap - FirstMap + 1
+
+ExtraInputNames = {
+	"Speed",
+	"Backwards",
+	"Item Box",
+}
+cfg.ExtraInputs = NumMaps + #ExtraInputNames
+
+
+##important
+
+function getPositions(player)
+	if player == 1 then
+		kartX = mainmemory.read_s16_le(0x88)
+		kartY = mainmemory.read_s16_le(0x8C)
+			
+		direction = mainmemory.readbyte(0x95)
+		kartSpeed = mainmemory.read_s16_le(0x10EA)
+	else
+		kartX = mainmemory.read_s16_le(0x8A)
+		kartY = mainmemory.read_s16_le(0x8E)
+			
+		direction = mainmemory.readbyte(0x112B)
+		kartSpeed = mainmemory.read_s16_le(0x11EA)
+	end
+end
+
+function SMKScreen.getPosition()
+	return {kartX, kartY, direction}
+end
+
+function getLap()
+	return mainmemory.readbyte(0x10C1)-128
+end
+
+### probably surface type
+function getSurface()
+	if mainmemory.readbyte(0x10AE) == 64 then
+		return 1
+	end
+	if mainmemory.readbyte(0x10AE) == 84 then
+		return 0
+	end
+	if mainmemory.readbyte(0x10AE) == 128 then
+		return -1
+	end
+end
+
+
+
+function getItemBox()
+	return mainmemory.readbyte(0xD70)
+end
+
+
+function isTurnedAround()
+	if bit.band(mainmemory.readbyte(0x10B), 0x10) ~= 0 then
+		return 1
+	else
+		return 0
+	end
+end
+
+
+### reads physics on tile
+### is a byte
+function getPhysics(physics)
+	if physics == 0x54 then --dirt
+		return 0
+	elseif physics == 0x5A then --lily pads/grass
+		return 0
+	elseif physics == 0x5C then --shallow water
+		return 0
+	elseif physics == 0x58 then --snow
+		return 0
+	elseif physics == 0x56 then --chocodirt
+		return -0.5
+	elseif physics == 0x40 then --road
+		return 1
+	elseif physics == 0x46 then --dirt road
+		return 0.75
+	elseif physics == 0x52 then --loose dirt
+		return 0.5
+	elseif physics == 0x42 then --ghost road
+		return 1
+	elseif physics == 0x10 then --jump pad
+		return 1.5
+	elseif physics == 0x4E then --light ghost road
+		return 1
+	elseif physics == 0x50 then --wood bridge
+		return 1
+	elseif physics == 0x1E then --starting line
+		return 1
+	elseif physics == 0x44 then --castle road
+		return 1
+	elseif physics == 0x16 then --speed boost
+		return 2
+	elseif physics == 0x80 then --wall
+		return -1.5
+	elseif physics == 0x26 then	--oob grass
+		return -1.5
+	elseif physics == 0x22 then --deep water
+		return -1
+	elseif physics == 0x20 then --pit
+		return -2
+	elseif physics == 0x82 then --ghost house border
+		return -1.5
+	elseif physics == 0x24 then --lava
+		return -2
+	elseif physics == 0x4C then --choco road
+		return 1
+	elseif physics == 0x12 then --choco bump
+		return 0.75
+	elseif physics == 0x1C then --choco bump
+		return 0.75
+	elseif physics == 0x5E then --mud
+		return 0.5
+	elseif physics == 0x48 then --wet sand
+		return 0.75
+	elseif physics == 0x4A then --sand road
+		return 1
+	elseif physics == 0x84 then --ice blocks
+		return -1.5
+	elseif physics == 0x28 then --unsure
+		return -1
+	elseif physics == 0x14 then --? box
+		return 1.5
+	elseif physics == 0x1A then --coin
+		return 1.25
+	elseif physics == 0x18 then --oil spill
+		return -0.75
+	else
+		print("Error reading physics type " .. bizstring.hex(physics) .. " for tile " .. bizstring.hex(tile) .. " at x=" .. x .. ", y=" .. y)
+		return 0
+	end
+end
+
+# previous with this, forms a current physics map I guess
+## I BELIEVE this is the simplefied view 128 by 128
+function readMap()
+	map = {}
+
+	for x=1,128 do
+		map[x] = {}
+		for y=1,128 do
+			local tile = mainmemory.readbyte(0x10000+((x-1)+(y-1)*128)*1)
+
+			map[x][y] = getPhysics(memory.readbyte(0xB00+tile))
+		end
+	end
+end
+
+### course byte
+function getCourse()
+	return mainmemory.readbyte(0x124)
+end
+
+# what game modes?
+function getGameMode()
+	return mainmemory.readbyte(0xB5)
+end
+
+
+-- somekind of is not done function
+function SMKScreen.isGameplay()
+	if getGameMode() ~= 0x1C then
+		return false
+	end
+
+	local lap = getLap()
+	if lap >= 5 then
+		return false
+	end
+	
+	if lap < 0 then
+		return false
+	end
+	
+	return true
+end
+
+--- seams current checkpoint number
+function SMKScreen.getCheckpoint()
+	local checkpoint = mainmemory.readbyte(0x0010DC)
+	local lapsize = mainmemory.readbyte(0x000148)
+	local lap = mainmemory.readbyte(0x0010C1)-128
+	local rank = mainmemory.readbyte(0x1040)/2+1
+
+	return checkpoint + (lap)*lapsize
+end
+
+-- total checkpoint numbers
+function SMKScreen.getTotalCheckpoints()
+	return mainmemory.readbyte(0x000148) * 5
+end
+
+-- what frame? current frame (position in checkpoint) it seams
+function getFrame()
+	return mainmemory.read_u16_le(0x38)
+end
+
+--global vars
+prevCheckpoint = SMKScreen.getCheckpoint() 
+prevFrame = getFrame()
+function SMKScreen.reward()
+	local newCheckpoint = SMKScreen.getCheckpoint()
+	
+	local curFrame = getFrame()
+	if curFrame < prevFrame or curFrame > prevFrame + 60 then
+		prevCheckpoint = SMKScreen.getCheckpoint()
+	end
+	prevFrame = curFrame
+	
+	local reward = 0
+	--- this will give rewards of 100 on each cross
+	reward = reward + (newCheckpoint - prevCheckpoint) * 100
+	prevCheckpoint = newCheckpoint
+
+	-- Sanity check
+	if reward < -5000 then
+		return 0
+	end
+	
+	return reward
+end
+</file>
+
+<file path="data/SuperMarioKart-Snes/rom.sha">
+47e103d8398cf5b7cbb42b95df3a3c270691163b
+</file>
+
+<file path="data/SuperMarioKart-Snes/scenario.json">
+{
+  "done": {
+    "script": "lua:isDoneTrain"
+  },
+  "reward":{
+    "script": "lua:getRewardTrain"
+  },
+  "scripts": [
+    "script.lua"
+  ]
+}
+</file>
+
+<file path="data/SuperMarioKart-Snes/script.lua">
+function getLap()
+	-- 133 final
+	return data.lap-128
+end
+
+function getMilisec()
+	return data.currMiliSec - 300
+end
+
+function getCheckpoint()
+	local checkpoint = data.current_checkpoint
+	local lapsize = data.lapsize
+	local lap = data.lap-128
+	-- local rank = data.rank/2+1
+
+	return checkpoint + (lap)*lapsize
+end
+
+function isTurnedAround()
+	return data.isTurnedAround == 0x10
+end
+
+
+function isDone()
+	if data.getGameMode ~= 0x1C then
+		return true
+	end
+
+	local lap = getLap()
+	if lap >= 5 then --for now
+		return true
+	end
+	
+	-- to limit time
+	-- if data.getFrame >=8500 then
+	-- 	return true
+	-- end
+	-- starts at lap -1
+	-- although we could save states after lap with some speed
+	
+	-- if lap < 0 then
+	-- 	return true
+	-- end
+	
+	return false
+end
+
+
+data.prevCheckpoint = getCheckpoint() 
+data.prevFrame = data.getFrame
+function getCheckpointReward()
+	local newCheckpoint = getCheckpoint()
+	
+	local curFrame = data.getFrame
+	if curFrame < data.prevFrame or curFrame > data.prevFrame + 60 then
+		data.prevCheckpoint = getCheckpoint()
+	end
+	data.prevFrame = curFrame
+	
+	local reward = 0
+	--- this will give rewards of 100 on each cross
+	reward = reward + (newCheckpoint - data.prevCheckpoint) * 10
+	data.prevCheckpoint = newCheckpoint
+
+	-- if curFrame % 100 then
+	-- 	reward = reward -1
+	-- end
+
+	-- Sanity check
+	if reward < -5000 then
+		return 0
+	end
+	
+	return reward
+end
+
+
+function getSpeedReward()	
+	local speed = data.kart1_speed
+
+	local reward = 0
+
+
+
+	if isTurnedAround() then
+		reward = -0.1 --not sure if should keep
+	elseif speed > 900 then
+		reward=0.2
+	elseif speed > 800 then
+		reward=0.1
+	elseif speed >600 then
+		reward = 0
+	else
+		reward= -0.1
+	end
+
+	
+	return reward
+end
+
+function getSpeedRewardLess()	
+	local speed = data.kart1_speed
+
+	local reward = 0
+
+
+
+	if isTurnedAround() then
+		reward = -0.1 --not sure if should keep
+	elseif speed > 900 then
+		reward=0.1
+	-- elseif speed > 800 then
+	-- 	reward=0.1
+	elseif speed >600 then
+		reward = 0
+	else
+		reward= -0.1
+	end
+
+	
+	return reward
+end
+
+function getRewardTrainSpeed()
+	-- 0.2 top speed, 1 passing checkpoint
+	return getSpeedReward() + getCheckpointReward() + getExperimentalReward()
+
+end
+
+function getRewardTrainSpeedLess()
+	-- 0.2 top speed, 1 passing checkpoint, force top speed
+	return getSpeedRewardLess() + getCheckpointReward() + getExperimentalReward()
+
+end
+
+function getRewardTrain()
+	-- 1 passing checkpoint
+	return getCheckpointReward() + getExperimentalReward()
+
+end
+
+function isDoneTrain()
+
+	return isDone() or isHittingWall()
+
+end
+
+
+function getExperimentalReward()
+	
+	local reward = 0
+
+	if data.surface == 128 then
+		-- hit a wall
+		reward=-1 
+	end
+	if data.surface == 40 or data.surface == 32 or data.surface==34 then
+		-- feel of, or deep dived
+		reward=-1 
+	end
+
+	return reward
+end
+
+
+wall_hits=0
+wall_steps=0
+function isHittingWall()
+	--FIXME change name probably since is also feel of
+	-- if it hits wall 5 times in less than 
+	
+	wall_steps = wall_steps + 1 
+
+	if data.surface == 128 or data.surface == 40 or data.surface == 32 then
+		-- hit a wall, or fells off (40,32) 
+		wall_hits = wall_hits + 1
+	end
+
+	if data.surface==34 then
+		--goes to deep water(34)
+		--allows small dives 
+		wall_hits= wall_hits + 0.05
+	end
+
+
+	if wall_hits >= 5 then
+		
+		wall_hits = 0
+		wall_steps = 0
+
+		return true
+	end 
+
+	if wall_steps == 500 then
+		--if did't got enought wall hits in 500 reset
+		wall_hits = 0
+		wall_steps = 0
+	end
+
+
+	return false
+
+end
+-- function getRewardEvolution()
+-- 	local newCheckpoint = getCheckpoint()
+	
+-- 	local curFrame = data.getFrame
+-- 	if curFrame < data.prevFrame or curFrame > data.prevFrame + 60 then
+-- 		data.prevCheckpoint = getCheckpoint()
+-- 	end
+-- 	data.prevFrame = curFrame
+	
+-- 	local reward = 0
+-- 	--- this will give rewards of 100 on each cross
+-- 	reward = reward + (newCheckpoint - data.prevCheckpoint) * 100
+-- 	data.prevCheckpoint = newCheckpoint
+
+
+-- 	if curFrame % 100 then
+-- 		reward = reward -1
+-- 	end
+
+-- 	-- Sanity check
+-- 	if reward < -5000 then
+-- 		return 0
+-- 	end
+	
+-- 	return reward
+-- end
+</file>
+
+<file path="data/SuperMarioKart-Snes/speed_less.json">
+{
+  "done": {
+    "script": "lua:isDoneTrain"
+  },
+  "reward":{
+    "script": "lua:getRewardTrainSpeedLess"
+  },
+  "scripts": [
+    "script.lua"
+  ]
+}
+</file>
+
+<file path="data/SuperMarioKart-Snes/speed.json">
+{
+  "done": {
+    "script": "lua:isDoneTrain"
+  },
+  "reward":{
+    "script": "lua:getRewardTrainSpeed"
+  },
+  "scripts": [
+    "script.lua"
+  ]
+}
+</file>
+
+<file path="src/callbacks/track_logging.py">
+"""TensorBoard logging split by the track used for each completed episode."""
+
+from __future__ import annotations
+
+import re
+from collections import defaultdict
+
+from stable_baselines3.common.callbacks import BaseCallback
+
+
+def _track_tag(track_state: str) -> str:
+    """Convert state names into stable, TensorBoard-friendly tag fragments."""
+    value = str(track_state).removesuffix(".state")
+    value = re.sub(r"[^A-Za-z0-9_.-]+", "_", value).strip("_.-")
+    return value or "unknown"
+
+
+class TrackLoggingCallback(BaseCallback):
+    """Record per-track mean episode reward and length to TensorBoard.
+
+    Monitor's ``info['episode']`` is preferred for episode totals; local
+    accumulators are retained as a fallback for environments without Monitor.
+    """
+
+    def __init__(self, verbose: int = 0):
+        super().__init__(verbose=verbose)
+        self._running_rewards: list[float] = []
+        self._running_lengths: list[int] = []
+        self._current_states: list[str | None] = []
+        self._episode_counts = defaultdict(int)
+
+    def _on_training_start(self) -> None:
+        n_envs = int(self.training_env.num_envs)
+        self._running_rewards = [0.0] * n_envs
+        self._running_lengths = [0] * n_envs
+        self._current_states = [None] * n_envs
+
+    def _on_step(self) -> bool:
+        infos = self.locals.get("infos", [])
+        rewards = self.locals.get("rewards", [])
+        dones = self.locals.get("dones", [])
+
+        for index, info in enumerate(infos):
+            reward = float(rewards[index]) if index < len(rewards) else 0.0
+            done = bool(dones[index]) if index < len(dones) else False
+            self._running_rewards[index] += reward
+            self._running_lengths[index] += 1
+
+            state = info.get("track_state") if isinstance(info, dict) else None
+            if state:
+                self._current_states[index] = str(state)
+
+            if not done:
+                continue
+
+            state = (str(state) if state else self._current_states[index]) or "unknown"
+            episode = info.get("episode", {}) if isinstance(info, dict) else {}
+            episode_reward = float(episode.get("r", self._running_rewards[index]))
+            episode_length = float(episode.get("l", self._running_lengths[index]))
+            tag = _track_tag(state)
+
+            self.logger.record_mean(f"track/{tag}/episode_reward", episode_reward)
+            self.logger.record_mean(f"track/{tag}/episode_length", episode_length)
+            self._episode_counts[tag] += 1
+            self.logger.record(f"track/{tag}/episodes", self._episode_counts[tag])
+
+            self._running_rewards[index] = 0.0
+            self._running_lengths[index] = 0
+            self._current_states[index] = None
+
+        return True
+</file>
+
+<file path="src/wrappers/frameskip.py">
+import gymnasium as gym
+
+class SkipFrame(gym.Wrapper):
+    """
+    Holds the given action for 'skip' frames, summing the reward.
+    This gives the AI momentum and massively speeds up training.
+    """
+    def __init__(self, env, skip=4):
+        super().__init__(env)
+        self._skip = skip
+
+    def step(self, action):
+        total_reward = 0.0
+        terminated = False
+        truncated = False
+        info = {}
+
+        # We will keep track of a buffer of all skipped frames.
+        skipped_frames = []
+        skipped_audio = []
+        
+        # Hold the exact same button down for 'skip' frames
+        for _ in range(self._skip):
+            obs, reward, terminated, truncated, info = self.env.step(action)
+            total_reward += reward
+
+            # Grab the screen and save it.
+            try:
+                skipped_frames.append(self.env.unwrapped.get_screen())
+                skipped_audio.append(self.env.unwrapped.em.get_audio())
+            except Exception:
+                pass
+
+            if terminated or truncated:
+                break
+
+        info["skipped_frames"] = skipped_frames
+        info["skipped_audio"] = skipped_audio
+                
+        # Return the final observation, but the SUM of all the rewards we earned
+        return obs, total_reward, terminated, truncated, info
+</file>
+
+<file path="src/wrappers/state_wrappers.py">
+"""Wrappers for selecting a new Retro save state at each episode reset."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+
+import gymnasium as gym
+import numpy as np
+
+
+class RandomStateWrapper(gym.Wrapper):
+    """Choose a track on every reset, randomly or in a deterministic cycle.
+
+    ``RetroEnv.load_state`` replaces the initial emulator state, and the next
+    ``reset`` applies it.  The selected state is also copied into ``info`` on
+    reset and every subsequent step for logging and diagnostics.
+    """
+
+    def __init__(self, env, states: Sequence[str], mode: str = "random", inttype=None):
+        super().__init__(env)
+        self.states = tuple(str(state) for state in states if state)
+        if not self.states:
+            raise ValueError("RandomStateWrapper requires at least one state")
+        if mode not in {"random", "cycle"}:
+            raise ValueError("mode must be 'random' or 'cycle'")
+
+        self.mode = mode
+        self.inttype = inttype
+        self._rng = np.random.default_rng()
+        self._next_index = 0
+        self.current_state: str | None = None
+
+    def _select_state(self) -> str:
+        if self.mode == "cycle":
+            state = self.states[self._next_index % len(self.states)]
+            self._next_index += 1
+            return state
+        return self.states[int(self._rng.integers(0, len(self.states)))]
+
+    def reset(self, **kwargs):
+        seed = kwargs.get("seed")
+        if seed is not None:
+            self._rng = np.random.default_rng(seed)
+            if self.mode == "cycle":
+                self._next_index = 0
+
+        self.current_state = self._select_state()
+        base_env = self.env.unwrapped
+        load_state = getattr(base_env, "load_state", None)
+        if load_state is None:
+            raise AttributeError(
+                "The underlying environment does not expose load_state(); "
+                "RandomStateWrapper requires a Stable-Retro RetroEnv."
+            )
+
+        if self.inttype is None:
+            load_state(self.current_state)
+        else:
+            load_state(self.current_state, inttype=self.inttype)
+
+        obs, info = self.env.reset(**kwargs)
+        info = dict(info or {})
+        info["track_state"] = self.current_state
+        return obs, info
+
+    def step(self, action):
+        obs, reward, terminated, truncated, info = self.env.step(action)
+        info = dict(info or {})
+        if self.current_state is not None:
+            info["track_state"] = self.current_state
+        return obs, reward, terminated, truncated, info
+</file>
+
+<file path=".python-version">
+3.10
+</file>
+
+<file path="src/rendering/widgets/recorder_widget.py">
+import cv2
+import numpy as np
+import dearpygui.dearpygui as dpg
+import datetime
+import imageio
+import wave
+import imageio_ffmpeg
+import os
+import subprocess
+import src.config.config as cfg
+from src.rendering.dpg_widget import DPGWidget
+
+class RecorderWidget(DPGWidget):
+    def __init__(self, frame_height: int, frame_width: int, fps: int = 60, export_scale: int = 3):
+        self.fps = fps
+        self.is_recording = False
+        self.writer = None
+        self.audio_writer = None
+        
+        # Safely format ISO time for Windows host compatibility and use .mp4
+        safe_time = datetime.datetime.now().isoformat().replace(':', '-')
+
+        self.out_path = cfg.VIDEO_DIR / f"{safe_time}.mp4"
+        self.temp_vid_path = cfg.VIDEO_DIR / f"temp_vid.mp4"
+        self.temp_audio_path = cfg.VIDEO_DIR / f"temp_audio.wav"
+
+        # Set exact video dimensions (e.g., 256x224 scaled by 3 -> 768x672)
+        self.export_w = frame_width * export_scale
+        self.export_h = frame_height * export_scale
+
+        self.btn_tag = f"rec_btn_{id(self)}"
+        self.status_tag = f"rec_status_{id(self)}"
+
+    def build(self, parent_tag: str):
+        with dpg.group(parent=parent_tag):
+            dpg.add_text("GAMEPLAY RECORDER", color=(250, 150, 50))
+            dpg.add_separator()
+            dpg.add_button(
+                label="Start Recording", tag=self.btn_tag, 
+                width=-1, height=40, callback=self.toggle_recording
+            )
+            dpg.add_text("Status: STANDBY", tag=self.status_tag, color=(150, 150, 150))
+            dpg.add_spacer(height=10)
+
+    def toggle_recording(self):
+        self.is_recording = not self.is_recording
+        
+        if self.is_recording:
+            # Use imageio with the H.264 codec to guarantee Discord/VS Code playback without lag
+            self.writer = imageio.get_writer(
+                self.temp_vid_path, 
+                fps=self.fps, 
+                codec='libx264',
+                quality=8,
+                macro_block_size=None
+            )
+
+            self.audio_writer = wave.open(str(self.temp_audio_path), "wb")
+            self.audio_writer.setnchannels(2)
+            self.audio_writer.setsampwidth(2)
+            self.audio_writer.setframerate(32000)
+
+            dpg.configure_item(self.btn_tag, label="Stop Recording")
+            dpg.set_value(self.status_tag, f"Status: RECORDING to {self.out_path.name}")
+            dpg.configure_item(self.status_tag, color=(250, 50, 50))
+        else:
+            dpg.set_value(self.status_tag, f"Status: SAVING (Please wait)...")
+            self._close_writer()
+            dpg.configure_item(self.btn_tag, label="Start Recording")
+            dpg.set_value(self.status_tag, f"Status: SAVED {self.out_path.name}")
+            dpg.configure_item(self.status_tag, color=(50, 250, 50))
+
+    def _draw_controller_overlay(self, frame: np.ndarray, action: np.ndarray) -> np.ndarray:
+        """Burns a translucent SNES controller directly over the bottom of the video."""
+        overlay = frame.copy()
+        font = cv2.FONT_HERSHEY_SIMPLEX
+        
+        # Position the controller at the bottom center of the game screen
+        cx = self.export_w // 2
+        cy = self.export_h - 70
+
+        # Draw a translucent gray background for the controller shell
+        cv2.rectangle(overlay, (cx - 150, cy - 50), (cx + 150, cy + 50), (30, 30, 30), -1, cv2.LINE_AA)
+        cv2.addWeighted(overlay, 0.7, frame, 0.3, 0, frame)
+
+        is_pressed = lambda idx: action[idx] > 0 if (isinstance(action, np.ndarray) and action.size >= 12) else False
+        
+        # Colors are naturally in RGB format because imageio doesn't require BGR hacks
+        on_color = (50, 255, 50)  # Neon Green
+        off_color = (90, 90, 90)  # Dull Gray
+
+        def draw_btn(x, y, label, active, is_circle=False):
+            color = on_color if active else off_color
+            text_color = (0, 0, 0) if active else (200, 200, 200)
+            if is_circle:
+                cv2.circle(frame, (x, y), 12, color, -1, cv2.LINE_AA)
+                cv2.putText(frame, label, (x - 6, y + 4), font, 0.4, text_color, 2 if active else 1)
+            else:
+                cv2.rectangle(frame, (x - 12, y - 12), (x + 12, y + 12), color, -1)
+                if label:
+                    cv2.putText(frame, label, (x - 10, y + 4), font, 0.4, text_color, 2 if active else 1)
+
+        # Bumpers (Drawn slightly above the shell base)
+        draw_btn(cx - 110, cy - 65, "L", is_pressed(10))
+        draw_btn(cx + 110, cy - 65, "R", is_pressed(11))
+        
+        # D-Pad
+        draw_btn(cx - 110, cy - 20, "U", is_pressed(4))
+        draw_btn(cx - 110, cy + 20, "D", is_pressed(5))
+        draw_btn(cx - 130, cy, "L", is_pressed(6))
+        draw_btn(cx - 90, cy, "R", is_pressed(7))
+        cv2.rectangle(frame, (cx - 118, cy - 10), (cx - 102, cy + 10), on_color if any([is_pressed(4),is_pressed(5),is_pressed(6),is_pressed(7)]) else off_color, -1)
+        
+        # Center Start/Select
+        draw_btn(cx - 20, cy + 10, "SEL", is_pressed(2))
+        draw_btn(cx + 20, cy + 10, "SRT", is_pressed(3))
+        
+        # Face Buttons
+        draw_btn(cx + 110, cy - 20, "X", is_pressed(9), True)
+        draw_btn(cx + 110, cy + 20, "B", is_pressed(0), True)
+        draw_btn(cx + 90, cy, "Y", is_pressed(1), True)
+        draw_btn(cx + 130, cy, "A", is_pressed(8), True)
+
+        return frame
+
+    def update(self, obs: np.ndarray, action: np.ndarray, info: dict, reward: float):
+        if self.is_recording and self.writer is not None:
+            # 1. Format to uint8
+            frame = obs
+            if frame.dtype != np.uint8:
+                frame = (frame * 255).astype(np.uint8) if frame.max() <= 1.0 else frame.astype(np.uint8)
+                
+            upscaled = cv2.resize(frame, (self.export_w, self.export_h), interpolation=cv2.INTER_NEAREST)
+            final_frame = self._draw_controller_overlay(upscaled, action)
+            self.writer.append_data(final_frame)
+
+            if self.audio_writer is not None and info["audio_chunk"] is not None:
+                self.audio_writer.writeframes(info["audio_chunk"].tobytes())
+
+    def _close_writer(self):
+        # Safely close both temporary files
+        if self.writer is not None:
+            self.writer.close()
+            self.writer = None
+            
+        if self.audio_writer is not None:
+            self.audio_writer.close()
+            self.audio_writer = None
+
+        # Mux them together instantly using the bundled FFmpeg
+        if self.temp_vid_path.exists() and self.temp_audio_path.exists():
+            ffmpeg_exe = imageio_ffmpeg.get_ffmpeg_exe()
+            
+            subprocess.run([
+                ffmpeg_exe, '-y',
+                '-i', str(self.temp_vid_path),
+                '-i', str(self.temp_audio_path),
+                '-c:v', 'copy',       # Do not re-encode video (instant copy)
+                '-c:a', 'aac',        # Compress WAV to AAC for Discord/MP4 compatibility
+                str(self.out_path)
+            ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            
+            # Clean up the massive temporary files
+            os.remove(self.temp_vid_path)
+            os.remove(self.temp_audio_path)
+
+    def close(self):
+        self._close_writer()
+        self.is_recording = False
+</file>
+
+<file path="src/wrappers/termination_wrappers.py">
+"""Episode-boundary wrappers for Super Mario Kart."""
+
+from __future__ import annotations
+
+import gymnasium as gym
+
+# Keep the IDs local to this snapshotted wrapper module: changing these defaults
+# must be an explicit wrapper-version change for already-trained models.
+DEFAULT_BAD_SURFACES = (128, 40, 32)
+DEFAULT_WEIGHTED_BAD_SURFACES = {34: 0.05}
+
+
+class RaceTerminationWrapper(gym.Wrapper):
+    """End a race on finish, game-mode exit, repeated falls/wall hits, or a frame cap.
+
+    This wrapper deliberately counts emulator frames, so it belongs inside
+    observation/action/reward wrappers and outside the raw Retro environment.
+    """
+
+    RACING_MODE = 0x1C
+
+    def __init__(
+        self,
+        env,
+        finish_lap: int = 5,
+        bad_surfaces: tuple[int, ...] = DEFAULT_BAD_SURFACES,
+        max_bad_frames: float = 5,
+        window: int = 500,
+        max_frames: int = 20_000,
+        weighted_bad_surfaces: dict[int, float] | None = None,
+    ):
+        super().__init__(env)
+        if finish_lap < 1:
+            raise ValueError("finish_lap must be at least 1")
+        if max_bad_frames <= 0 or window <= 0 or max_frames <= 0:
+            raise ValueError("max_bad_frames, window, and max_frames must be positive")
+
+        self.finish_lap = int(finish_lap)
+        self.bad_surfaces = tuple(int(surface) for surface in bad_surfaces)
+        self.max_bad_frames = float(max_bad_frames)
+        self.window = int(window)
+        self.max_frames = int(max_frames)
+        self.weighted_bad_surfaces = dict(
+            DEFAULT_WEIGHTED_BAD_SURFACES if weighted_bad_surfaces is None else weighted_bad_surfaces
+        )
+        self._reset_counters()
+
+    def _reset_counters(self) -> None:
+        self._frames = 0
+        self._bad = 0.0
+        self._win = 0
+        self._track_state = None
+
+    def _read_track_state(self):
+        """Read the selected state name from the underlying Retro environment."""
+        try:
+            return self.env.unwrapped.statename
+        except (AttributeError, TypeError):
+            return None
+
+    def reset(self, **kwargs):
+        self._reset_counters()
+        obs, info = self.env.reset(**kwargs)
+        info = dict(info or {})
+        self._track_state = info.get("track_state") or self._read_track_state()
+        if self._track_state is not None:
+            info.setdefault("track_state", self._track_state)
+        return obs, info
+
+    def step(self, action):
+        obs, reward, terminated, truncated, info = self.env.step(action)
+        info = dict(info or {})
+        self._frames += 1
+        self._win += 1
+
+        if self._track_state is None:
+            self._track_state = info.get("track_state") or self._read_track_state()
+        if self._track_state is not None:
+            info.setdefault("track_state", self._track_state)
+
+        termination_reason = None
+        game_mode = info.get("getGameMode", self.RACING_MODE)
+        if game_mode != self.RACING_MODE:
+            terminated = True
+            termination_reason = "game_mode_changed"
+
+        lap = int(info.get("lap", 128))
+        if lap - 128 >= self.finish_lap:
+            terminated = True
+            termination_reason = termination_reason or "race_finished"
+
+        surface = info.get("surface")
+        if surface in self.bad_surfaces:
+            self._bad += 1.0
+        else:
+            self._bad += float(self.weighted_bad_surfaces.get(surface, 0.0))
+
+        if self._bad >= self.max_bad_frames:
+            terminated = True
+            termination_reason = termination_reason or "repeated_bad_surface"
+
+        # Match the Lua counter's bounded 500-frame accumulation window.
+        if self._win >= self.window:
+            self._bad = 0.0
+            self._win = 0
+
+        if self._frames >= self.max_frames:
+            truncated = True
+            info["TimeLimit.truncated"] = not terminated
+            termination_reason = termination_reason or "frame_limit"
+
+        if termination_reason is not None:
+            info["termination_reason"] = termination_reason
+
+        return obs, reward, terminated, truncated, info
+</file>
+
+<file path="src/modes/play.py">
+import time
+import gzip
+from pathlib import Path
+import questionary
+import dearpygui.dearpygui as dpg
+import stable_retro
+import numpy as np
+
+# Assuming you imported the DPG Dashboard and Widgets from the previous step
+from src.rendering.dashboard import get_dashboard
+import src.config.config as cfg
+from src.wrappers.termination_wrappers import RaceTerminationWrapper
+
+def get_dpg_action(num_players: int = 1):
+	"""Replaces pygame.key.get_pressed() to build your action array using DPG."""
+	action = np.zeros(12, dtype=np.int8)
+	# Action map: [B, Y, Select, Start, Up, Down, Left, Right, A, X, L, R]
+	
+	# Example Keyboard Mapping (Adjust to your liking)
+	if dpg.is_key_down(dpg.mvKey_Z):     action[0] = 1   # B (Gas)
+	if dpg.is_key_down(dpg.mvKey_X):     action[1] = 1   # Y (Brake)
+	if dpg.is_key_down(dpg.mvKey_Up):    action[4] = 1   # D-Pad Up
+	if dpg.is_key_down(dpg.mvKey_Down):  action[5] = 1   # D-Pad Down
+	if dpg.is_key_down(dpg.mvKey_Left):  action[6] = 1   # D-Pad Left
+	if dpg.is_key_down(dpg.mvKey_Right): action[7] = 1   # D-Pad Right
+	if dpg.is_key_down(dpg.mvKey_C):     action[11] = 1  # R (Hop)
+	
+	# If using 2 players, you would expand this array to size 24 and map more keys
+	return action
+
+def play_manual(num_players: int = 1):
+	state = cfg.choose_single_state()
+	data_dir = (cfg.BASE_DIR.parent / "data").resolve()
+	stable_retro.data.Integrations.add_custom_path(str(data_dir))
+
+	base_env = stable_retro.make(
+		game="SuperMarioKart-Snes",
+		inttype=stable_retro.data.Integrations.CUSTOM,
+		state=state,
+		render_mode="rgb_array",
+		players=num_players,
+	)
+	env = RaceTerminationWrapper(base_env)
+
+	obs, info = env.reset()
+	h, w, _ = obs.shape
+
+	# 1. Initialize DPG Dashboard
+	dashboard = get_dashboard(h, w)
+
+	# Target FPS constraints
+	target_fps = 60
+	frame_time = 1.0 / target_fps
+
+	# 2. Main Game Loop
+	while dashboard.is_running():
+		start_time = time.perf_counter()
+
+		# Build action array from DPG key states
+		action = get_dpg_action(num_players)
+
+		# 3. Handle Save State Event (Replaces pygame.KEYDOWN)
+		if dpg.is_key_pressed(dpg.mvKey_S):
+			state_data = env.unwrapped.em.get_state()
+
+			# Note: questionary will momentarily freeze the DPG window until you answer in the terminal.
+			# This is completely fine for a one-off save prompt!
+			file_name = (questionary.text(
+				"Enter a name for the new state (e.g. BowsersCastle1):"
+			).ask()).strip()
+			
+			if not file_name.endswith(".state"):
+				file_name += ".state"
+
+			file_path: Path = cfg.BASE_DIR.parent / "data" / "SuperMarioKart-Snes" / file_name
+			override = True
+			
+			if file_path.exists():
+				override = questionary.select(
+					"Do you want to override the existing state?",
+					choices=[
+						questionary.Choice(title="Yes", value=True),
+						questionary.Choice(title="No", value=False),
+					],
+				).ask()
+
+			if override:
+				# Ensure directory exists just in case
+				file_path.parent.mkdir(parents=True, exist_ok=True)
+				with gzip.open(file_path, "wb") as f:
+					f.write(state_data)
+				print(f"\n[SUCCESS] Saved state to {file_path}!")
+
+		# 4. Step the Environment
+		obs, reward, terminated, truncated, info = env.step(action)
+		if terminated or truncated:
+			obs, info = env.reset()
+
+		# 5. Push telemetry and render the UI (Replaces surfarray & blit)
+		dashboard.update(obs, action, info, reward=0)
+
+		# 6. FPS Limiter (Replaces pygame.time.Clock.tick)
+		elapsed = time.perf_counter() - start_time
+		time_to_sleep = frame_time - elapsed
+		if time_to_sleep > 0:
+			time.sleep(time_to_sleep)
+
+	# Cleanup
+	dashboard.close()
+	env.close()
+</file>
+
+<file path="src/modes/pre_training.py">
+import gc
+import dataclasses
+import torch
+import numpy as np
+import questionary
+from stable_baselines3 import PPO
+from imitation.algorithms import bc
+from imitation.data import rollout
+from tqdm import tqdm
+from src.config import config as cfg
+from src.utils import utils
+import imitation.util.util as imit_util
+
+# sometimes 'safe_to_tensor' is buggy and causes a crash due to:
+# 1 model being loaded on CPU and the other on GPU. --> function overrides that.
+def _patched_safe_to_tensor(array, **kwargs):
+    if isinstance(array, torch.Tensor):
+        return array.to(**kwargs)
+    return torch.as_tensor(array, **kwargs)
+
+# Overwrite the buggy library function globally
+imit_util.safe_to_tensor = _patched_safe_to_tensor
+
+# need to translate the teachers wrapper to the student wrapper, since the student may have a different action space than the teacher.
+# note: important that the student has AT LEAST the same action space as the teacher, otherwise the mapping will fail. The student can have more actions than the teacher, but not less.
+def map_teacher_actions(teacher_acts: np.ndarray, teacher_actions_list: list, student_actions_list: list) -> np.ndarray:
+    """
+    Dynamically routes actions by matching the underlying 12-dim button arrays.
+    Works for ANY combination of action spaces.
+    """
+    print(f"[SYSTEM] Building dynamic action map ({len(teacher_actions_list)} Teacher Acts -> {len(student_actions_list)} Student Acts)...")
+    
+    lookup = np.zeros(len(teacher_actions_list), dtype=teacher_acts.dtype)
+    
+    for t_idx, t_act in enumerate(teacher_actions_list):
+        # Find the matching 12-dim array in the student's action list
+        match_idx = next(
+            (s_idx for s_idx, s_act in enumerate(student_actions_list) if np.array_equal(t_act, s_act)), 
+            None
+        )
+        
+        if match_idx is None:
+            raise ValueError(
+                f"CRITICAL ERROR: Teacher action {t_act} is missing from the Student's action space! "
+                "The student space must be a superset of the teacher space."
+            )
+            
+        lookup[t_idx] = match_idx
+        
+    print(f"[SYSTEM] Mapping successful. Translating {len(teacher_acts)} rollout transitions...")
+    
+    # Instantly route all millions of frames using NumPy advanced indexing
+    return lookup[teacher_acts]
+
+def run_imitation_learning(num_envs: int):
+    print("\n[SYSTEM] --- Select the TEACHER ---")
+    teacher_name = utils.choose_model()
+    teacher_config = utils.load_config(teacher_name)
+    # Build the environment directly using the loaded config
+    teacher_env = utils.build_vectorized_env(config=teacher_config, num_envs=num_envs)
+    teacher_model = utils.load_model(teacher_name, teacher_env, teacher_config)
+
+    print("\n[SYSTEM] --- Configure the STUDENT ---")
+    model_name = (questionary.text("What do you want to call the NEW student model?").ask()).strip()
+    config = cfg.ExperimentConfig.build()
+    config.set_reward_and_state()
+    env = utils.build_vectorized_env(config=config, num_envs=num_envs)
+    
+    policy_type = utils.policy_for(env.observation_space)
+    optimal_device = "cpu" if policy_type == "MlpPolicy" else "auto"
+    model = PPO(policy=policy_type, env=env, device=optimal_device, verbose=1, **config.hyperparams)
+
+    chunks = 40 # note: linearly scales with time.
+    episodes_per_chunk = 1 # if increased uses kwadratic memory.
+    epochs = 10 # We will train for 10 epochs over the FULL dataset
+
+    print(f"\n[SYSTEM] Simulating expert to gather data ({chunks} episodes total)...")
+
+    # force the teacher to act deterministically for consistent expert behavior
+    def deterministic_expert(obs, state=None, episode_start=None, **kwargs):
+        # Pass the extra arguments through and ensure we return both action and state
+        action, state_out = teacher_model.predict(
+            obs, 
+            state=state, 
+            episode_start=episode_start, 
+            deterministic=True
+        )
+        return action, state_out
+    
+    all_transitions = []
+
+    for i in tqdm(range(chunks), desc="Gathering Expert Data", unit="chunk"):
+        
+        # Collect trajectories
+        transitions = rollout.rollout(
+            deterministic_expert,
+            teacher_env,
+            rollout.make_sample_until(min_timesteps=None, min_episodes=episodes_per_chunk),
+            rng=np.random.default_rng(),
+            unwrap=False 
+        )
+        
+        # Accumulate the data instead of overwriting it
+        all_transitions.extend(transitions)
+        
+        # Free up the temporary rollout variables
+        del transitions
+        gc.collect()
+
+    # Flatten the list of trajectories into a single dataset of transitions
+    flat_transitions = rollout.flatten_trajectories(all_transitions)
+    print(f"\n[SYSTEM] Total transitions gathered: {len(flat_transitions)}")
+
+
+    # Translate the teacher's actions into the student's action space
+    teacher_actions_list = teacher_env.get_attr('_actions')[0]
+    student_actions_list = env.get_attr('_actions')[0]
+    mapped_acts = map_teacher_actions(
+        teacher_acts=flat_transitions.acts, 
+        teacher_actions_list=teacher_actions_list,
+        student_actions_list=student_actions_list
+    )
+    
+    # Create a new Transitions dataclass with the properly routed actions
+    mapped_transitions = dataclasses.replace(flat_transitions, acts=mapped_acts)
+
+    print("[SYSTEM] Training student on the complete dataset...")
+    
+    # Instantiate the trainer ONCE outside the loop
+    bc_trainer = bc.BC(
+        observation_space=env.observation_space,
+        action_space=env.action_space,
+        demonstrations=mapped_transitions,
+        policy=model.policy, 
+        rng=np.random.default_rng(),
+        device=model.device,
+    )
+    
+    # Train once on the full, shuffled dataset
+    bc_trainer.train(n_epochs=epochs)
+
+    print("\n[SYSTEM] Imitation Learning complete. Cleaning up RAM...")
+    
+    # Now aggressively clean up before handing over to PPO
+    del all_transitions
+    del flat_transitions
+    del bc_trainer
+    del mapped_transitions
+    gc.collect()
+    
+    teacher_env.close()
+    
+    return model_name, model, config, env
+</file>
+
+<file path="src/modes/train.py">
+from stable_baselines3 import PPO
+from stable_baselines3.common.callbacks import CheckpointCallback, EvalCallback
+
+from src.callbacks.track_logging import TrackLoggingCallback
+
+from src.config import config as cfg
+from src.utils import utils
+
+def train_model(model_name: str, model: PPO, config: cfg.ExperimentConfig, env, timesteps: int) -> None:
+    # First of all write the current config.json
+    config.save(cfg.MODELS_DIR / model_name, note=None, prompt_note=False) # Just save temp config so intermediate eval works.
+
+    checkpoint_dir = cfg.MODELS_DIR / model_name / "checkpoints"
+    checkpoint_callback = CheckpointCallback(
+        save_freq=max(50_000 // env.num_envs, 1), # Total comes to 50000 then.
+        save_path=str(checkpoint_dir),
+        name_prefix="model",
+    )
+
+    eval_env = utils.build_vectorized_env(config, num_envs=1, state_mode="cycle")
+    eval_callback = EvalCallback(
+        eval_env=eval_env,
+        n_eval_episodes=len(config.get_states()),
+        best_model_save_path=str(cfg.MODELS_DIR / model_name),
+        log_path=str(cfg.MODELS_DIR / model_name / "logs"),
+        eval_freq=max(10_000 // env.num_envs, 1), # Total comes to 10000 then.
+        deterministic=True,
+        render=False
+    )
+
+    track_logging_callback = TrackLoggingCallback()
+
+    try:
+        model.learn(
+            total_timesteps=timesteps, 
+            reset_num_timesteps=False, 
+            callback=[checkpoint_callback, eval_callback, track_logging_callback],
+            progress_bar=True
+        )
+
+        config.add_steps(model.num_timesteps - config.total_timesteps_trained)
+        dir = utils.save_model(model_name, model, config)
+        print(f"[TRAIN] Successfully saved to {dir}")
+
+    except KeyboardInterrupt:
+        print("\n[SYSTEM] Run interrupted by user. Cleaning up...")
+
+        # Do the Bookkeeping.
+        config.add_steps(model.num_timesteps - config.total_timesteps_trained)
+        utils.save_model(model_name, model, config)
+    finally:
+        env.close()
+        eval_env.close()
+        print("[SYSTEM] Environment closed.")
+</file>
+
+<file path="src/rendering/dashboard.py">
+import dearpygui.dearpygui as dpg
+import numpy as np
+
+from src.rendering.widgets.game_screen_widget import GameScreenWidget
+from src.rendering.widgets.recorder_widget import RecorderWidget
+from src.rendering.widgets.speedometer_widget import SpeedometerWidget
+from src.rendering.widgets.controller_state_widget import ControllerStateWidget
+from src.rendering.widgets.critic_value_widget import CriticValueWidget
+from src.rendering.widgets.reward_plot_widget import RewardPlotWidget
+from src.rendering.widgets.action_probability_widget import ActionProbabilityWidget
+from src.rendering.widgets.ram_state_widget import RamStateWidget
+from src.rendering.dpg_widget import Dock, DPGWidget
+
+class TelemetryDashboard:
+	def __init__(self, title: str = "PPO Telemetry Station"):
+		self.title = title
+		self.widgets: list[tuple[Dock, DPGWidget]] = []
+		
+		dpg.create_context()
+
+	def register_widget(self, dock: Dock, widget: DPGWidget):
+		"""Attaches any modular widget class to any directional dock."""
+		self.widgets.append((dock, widget))
+		return widget
+
+	def setup(self):
+		"""Initializes the DPG 4-way docking grid and builds all widgets."""
+		# 1. Instantiate the 5 docking parent windows
+		with dpg.window(tag="PrimaryWindow"):
+			with dpg.group(horizontal=True):
+				with dpg.child_window(tag=Dock.GAME.value, width=-350, border=False):
+					pass
+				with dpg.child_window(tag=Dock.TELEMETRY.value, width=340, border=True):
+					pass
+
+		# 2. Let each registered widget build its UI inside its target dock
+		for dock, widget in self.widgets:
+			widget.build(parent_tag=dock.value)
+
+		# 3. Create full-screen/maximized viewport
+		dpg.create_viewport(title=self.title)
+		dpg.setup_dearpygui()
+
+		dpg.set_primary_window("PrimaryWindow", True)
+		dpg.show_viewport()
+
+	def update(self, obs: np.ndarray, action: np.ndarray, info: dict, reward: float):
+		"""Broadcasts step updates to all registered widgets and renders the frame."""
+		for _, widget in self.widgets:
+			widget.update(obs, action, info, reward)
+		dpg.render_dearpygui_frame()
+
+	def is_running(self) -> bool:
+		return dpg.is_dearpygui_running()
+
+	def close(self):
+		# Safely shut down any widgets that hold file descriptors (e.g. video writers)
+		for _, widget in self.widgets:
+			if hasattr(widget, "close"):
+				widget.close()
+		dpg.destroy_context()
+
+def get_dashboard(height: int, width: int) -> TelemetryDashboard:
+	"""Returns the default dashboard for analysis."""
+	dashboard = TelemetryDashboard(title="Mario Kart ML Evaluation")
+	
+	dashboard.register_widget(Dock.GAME, GameScreenWidget(frame_height=height, frame_width=width, scale=2))
+
+	dashboard.register_widget(Dock.TELEMETRY, RecorderWidget(frame_height=height, frame_width=width))
+	dashboard.register_widget(Dock.TELEMETRY, ControllerStateWidget())
+	dashboard.register_widget(Dock.TELEMETRY, SpeedometerWidget(1000))
+	dashboard.register_widget(Dock.TELEMETRY, ActionProbabilityWidget())
+	dashboard.register_widget(Dock.TELEMETRY, CriticValueWidget())
+	dashboard.register_widget(Dock.TELEMETRY, RewardPlotWidget())
+	dashboard.register_widget(Dock.TELEMETRY, RamStateWidget())
+	
+	dashboard.setup()
+
+	return dashboard
+</file>
+
+<file path="src/wrappers/action_wrappers.py">
+import gymnasium as gym
+import numpy as np
+
+class DefaultActionWrapper(gym.ActionWrapper):
+    """Default Emulator Actions (Lua/JSON)"""
+    def __init__(self, env):
+        super().__init__(env)
+
+    def action(self, action_idx):
+        return action_idx
+
+class SuperMarioKartActionWrapper(gym.ActionWrapper):
+    """
+    SNES Mario Kart Action Wrapper.\n
+    Contains different action spaces for different levels of complexity, from simple driving to advanced drifting and item usage.
+    """
+
+    # Standard SNES layout for gym-retro / stable-retro:
+    # 0: B, 1: Y, 2: SELECT, 3: START, 4: UP, 5: DOWN, 6: LEFT, 7: RIGHT, 8: A, 9: X, 10: L, 11: R
+    
+    # Define the exact button order expected by the emulator
+    BUTTONS = ["B", "Y", "SELECT", "START", "UP", "DOWN", "LEFT", "RIGHT", "A", "X", "L", "R"]
+
+    # Updated choices to include the intermediate curriculum steps
+    CHOICES = {
+        "action_level": [
+            "simple", 
+            "simple_drift", 
+            "simple_hop", 
+            "simple_item", 
+            "complex"
+        ]
+    }
+
+    def __init__(self, env, action_level="simple"):
+        super().__init__(env)
+        
+        self.btn_idx = {btn: i for i, btn in enumerate(self.BUTTONS)}
+        
+        # Load the requested action set
+        if action_level == "simple":
+            self._actions = self._create_simple_actions()
+        elif action_level == "simple_drift":
+            self._actions = self._create_simple_drift_actions()
+        elif action_level == "simple_hop":
+            self._actions = self._create_simple_hop_actions()
+        elif action_level == "simple_item":
+            self._actions = self._create_simple_item_actions()
+        elif action_level == "complex":
+            self._actions = self._create_complex_actions()
+        else:
+            valid_choices = ", ".join(self.CHOICES["action_level"])
+            raise ValueError(f"action_level must be one of: {valid_choices}")
+            
+        self.action_space = gym.spaces.Discrete(len(self._actions))
+
+    def _create_action(self, *pressed_buttons):
+        """Helper to safely build the 12-dim multi-binary array from button names."""
+        action = np.zeros(12, dtype=np.int8)
+        for btn in pressed_buttons:
+            if btn in self.btn_idx:
+                action[self.btn_idx[btn]] = 1
+        return action
+
+    def _create_simple_actions(self):
+        """Minimal actions for early RL training (driving and steering only)."""
+        return [
+            self._create_action(),                  # 0: Do Nothing
+            self._create_action("B"),               # 1: Accelerate
+            self._create_action("Y"),               # 2: Brake / Reverse
+            self._create_action("B", "LEFT"),       # 3: Accel + Left
+            self._create_action("B", "RIGHT"),      # 4: Accel + Right
+        ]
+
+    def _create_simple_drift_actions(self):
+        """Simple actions + directional drifting."""
+        actions = self._create_simple_actions()
+        actions.extend([
+            self._create_action("B", "R", "LEFT"),  # 5: Accel + Left + Drift
+            self._create_action("B", "R", "RIGHT"), # 6: Accel + Right + Drift
+        ])
+        return actions
+
+    def _create_simple_hop_actions(self):
+        """Simple actions + neutral hopping."""
+        actions = self._create_simple_actions()
+        actions.extend([
+            self._create_action("B", "R"),          # 5: Hop straight (no steering)
+        ])
+        return actions
+
+    def _create_simple_item_actions(self):
+        """Simple actions + directional item deployment."""
+        actions = self._create_simple_actions()
+        actions.extend([
+            self._create_action("B", "A"),          # 5: Accel + Use Item (Neutral)
+            self._create_action("B", "A", "UP"),    # 6: Accel + Throw Item Forward
+            self._create_action("B", "A", "DOWN"),  # 7: Accel + Drop Item Backward
+        ])
+        return actions
+
+    def _create_complex_actions(self):
+        """Full toolkit including drifting, hopping, and directional item usage."""
+        return [
+            self._create_action(),                       # 0: Do Nothing
+            self._create_action("B"),                    # 1: Accelerate
+            self._create_action("B", "LEFT"),            # 2: Accel + Left
+            self._create_action("B", "RIGHT"),           # 3: Accel + Right
+            self._create_action("B", "R", "LEFT"),       # 4: Accel + Left + Drift
+            self._create_action("B", "R", "RIGHT"),      # 5: Accel + Right + Drift
+            self._create_action("Y"),                    # 6: Brake / Reverse
+            self._create_action("Y", "LEFT"),            # 7: Reverse + Left
+            self._create_action("Y", "RIGHT"),           # 8: Reverse + Right
+            self._create_action("B", "A"),               # 9: Accel + Use Item
+            self._create_action("B", "A", "UP"),         # 10: Accel + Throw Item Forward
+            self._create_action("B", "A", "DOWN"),       # 11: Accel + Drop Item Backward
+            self._create_action("B", "R"),               # 12: Hop (dodging obstacles)
+        ]
+
+    def action(self, action_idx):
+        return self._actions[action_idx]
+</file>
+
+<file path="src/utils/utils.py">
+import questionary
+from stable_baselines3 import PPO
+from stable_baselines3.common.vec_env import SubprocVecEnv, VecTransposeImage, DummyVecEnv, VecFrameStack
+from stable_baselines3.common.monitor import Monitor
+import gymnasium as gym
+
+from src.config import config as cfg
+
+def build_vectorized_env(
+    config: cfg.ExperimentConfig,
+    num_envs=1,
+    render_mode=None,
+    custom_state=None,
+    state_mode: str = "random",
+):
+    """Build vectorized environments with random/cycling track selection."""
+    def make_env():
+        e = config.get_environment(
+            render_mode=render_mode,
+            custom_state=custom_state,
+            state_mode=state_mode,
+        )
+        # Monitor is required for training/eval stats, but gets in the way of manual watching
+        return e if render_mode else Monitor(e)
+        
+    # Use SubprocVecEnv for training (bypasses the 1-emulator limit).
+    # Use DummyVecEnv for manual evaluation (keeps the window in the main OS thread).
+    if render_mode:
+        vec_env = DummyVecEnv([make_env])
+    else:
+        vec_env = SubprocVecEnv([make_env for _ in range(num_envs)])
+        
+    # Dynamic check to fix dimensions.
+    obs_space = vec_env.observation_space
+    is_image = isinstance(obs_space, gym.spaces.Box) and len(obs_space.shape) == 3
+    is_dict_with_image = isinstance(obs_space, gym.spaces.Dict) and any(
+        isinstance(s, gym.spaces.Box) and len(s.shape) == 3 for s in obs_space.spaces.values()
+    )
+
+    # If we are working with an image model we have to transpose it.
+    if is_image or is_dict_with_image:
+        vec_env = VecTransposeImage(vec_env)
+        
+    # Stacks the last n frames together so the AI can perceive velocity and turn direction.
+    if config.n_framestack > 1:
+        vec_env = VecFrameStack(vec_env, n_stack=config.n_framestack)
+    
+    return vec_env
+
+def save_model(name: str, model: PPO, config: cfg.ExperimentConfig) -> str:
+    model_dir = cfg.MODELS_DIR / name
+    model_dir.mkdir(parents=True, exist_ok=True)
+
+    # Define file paths.
+    model_path = model_dir / "model"
+    config_path = model_dir
+
+    # Save all.
+    model.save(str(model_path))
+    config.save(config_path)
+
+    print(f"[SYSTEM] Model and config saved to: {model_dir}")
+    return model_dir
+
+def load_config(name: str) -> cfg.ExperimentConfig:
+    """Fetch the model's DNA so we can build its specific environment."""
+    config_path = cfg.MODELS_DIR / name
+    if not config_path.exists():
+        print(f"\n[!] ERROR: Missing config file at {config_path}")
+        raise Exception
+        
+    return cfg.ExperimentConfig.load(config_path)
+
+def load_model(name: str, env, config: cfg.ExperimentConfig) -> PPO:
+    """Load the AI's brain into the fully prepared environment."""
+    best_path = cfg.MODELS_DIR / name / "best_model.zip"
+    model_path = cfg.MODELS_DIR / name / "model.zip"
+
+    if model_path.exists():
+        return PPO.load(model_path, env=env, **config.hyperparams)
+    elif best_path.exists():
+        return PPO.load(best_path, env=env, **config.hyperparams)
+    else:
+        print(f"\n[!] ERROR: Missing model weights at {model_path}")
+        raise Exception
+
+def policy_for(space) -> str:
+    if isinstance(space, gym.spaces.Dict):
+        return "MultiInputPolicy"
+    if len(space.shape) == 3:
+        return "CnnPolicy"
+    return "MlpPolicy"
+
+def get_available_models():
+    """
+    Returns a list of all pre-trained models.
+    """
+    return [
+        folder.name + (" (ONGOING)" if not (folder / "model.zip").exists() else "")
+        for folder in cfg.MODELS_DIR.iterdir()
+        if folder.is_dir()
+        and ((folder / "model.zip").exists() or (folder / "best_model.zip").exists())
+        and (folder / "config.json").exists()
+    ]
+
+def choose_model() -> str:
+    models = get_available_models()
+    if len(models) == 0:
+        print("[WARNING] No models found on disk.")
+        raise Exception
+
+    choices = []
+    for m in models:
+        name = m.split(" ")[0]
+        notes = cfg.ExperimentConfig.read_notes(cfg.MODELS_DIR / name)
+
+        title = m
+        if notes:
+            parts = [p.strip() for p in notes[-1][2:].split(" | ")]   # date | context | steps | message
+            message = parts[-1] if len(parts) > 1 else ""
+            if len(message) > 60:
+                message = message[:57] + "..."
+            title = f"{m}  |  {parts[0]}: {message}"
+
+        choices.append(questionary.Choice(title=title, value=name))
+
+    name = questionary.select("Choose a model", choices=choices).ask()
+    if name is None:        # Ctrl-C
+        raise Exception
+
+    cfg.ExperimentConfig.print_notes(cfg.MODELS_DIR / name)
+    return name
+</file>
+
+<file path=".gitignore">
+# Roms
+rom.sfc
+
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[codz]
+*$py.class
+
+# C extensions
+*.so
+
+# Distribution / packaging
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+share/python-wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# PyInstaller
+#   Usually these files are written by a python script from a template
+#   before PyInstaller builds the exe, so as to inject date/other infos into it.
+*.manifest
+*.spec
+
+# Installer logs
+pip-log.txt
+pip-delete-this-directory.txt
+
+# Unit test / coverage reports
+htmlcov/
+.tox/
+.nox/
+.coverage
+.coverage.*
+.cache
+nosetests.xml
+coverage.xml
+*.cover
+*.py.cover
+.hypothesis/
+.pytest_cache/
+cover/
+
+# Translations
+*.mo
+*.pot
+
+# Django stuff:
+*.log
+local_settings.py
+db.sqlite3
+db.sqlite3-journal
+
+# Flask stuff:
+instance/
+.webassets-cache
+
+# Scrapy stuff:
+.scrapy
+
+# Sphinx documentation
+docs/_build/
+
+# PyBuilder
+.pybuilder/
+target/
+
+# Jupyter Notebook
+.ipynb_checkpoints
+
+# IPython
+profile_default/
+ipython_config.py
+
+# pyenv
+#   For a library or package, you might want to ignore these files since the code is
+#   intended to run in multiple environments; otherwise, check them in:
+# .python-version
+
+# pipenv
+#   According to pypa/pipenv#598, it is recommended to include Pipfile.lock in version control.
+#   However, in case of collaboration, if having platform-specific dependencies or dependencies
+#   having no cross-platform support, pipenv may install dependencies that don't work, or not
+#   install all needed dependencies.
+# Pipfile.lock
+
+# UV
+#   Similar to Pipfile.lock, it is generally recommended to include uv.lock in version control.
+#   This is especially recommended for binary packages to ensure reproducibility, and is more
+#   commonly ignored for libraries.
+# uv.lock
+
+# poetry
+#   Similar to Pipfile.lock, it is generally recommended to include poetry.lock in version control.
+#   This is especially recommended for binary packages to ensure reproducibility, and is more
+#   commonly ignored for libraries.
+#   https://python-poetry.org/docs/basic-usage/#commit-your-poetrylock-file-to-version-control
+# poetry.lock
+# poetry.toml
+
+# pdm
+#   Similar to Pipfile.lock, it is generally recommended to include pdm.lock in version control.
+#   pdm recommends including project-wide configuration in pdm.toml, but excluding .pdm-python.
+#   https://pdm-project.org/en/latest/usage/project/#working-with-version-control
+# pdm.lock
+# pdm.toml
+.pdm-python
+.pdm-build/
+
+# pixi
+#   Similar to Pipfile.lock, it is generally recommended to include pixi.lock in version control.
+# pixi.lock
+#   Pixi creates a virtual environment in the .pixi directory, just like venv module creates one
+#   in the .venv directory. It is recommended not to include this directory in version control.
+.pixi
+
+# PEP 582; used by e.g. github.com/David-OConnor/pyflow and github.com/pdm-project/pdm
+__pypackages__/
+
+# Celery stuff
+celerybeat-schedule
+celerybeat.pid
+
+# Redis
+*.rdb
+*.aof
+*.pid
+
+# RabbitMQ
+mnesia/
+rabbitmq/
+rabbitmq-data/
+
+# ActiveMQ
+activemq-data/
+
+# SageMath parsed files
+*.sage.py
+
+# Environments
+.env
+.envrc
+.venv
+env/
+venv/
+ENV/
+env.bak/
+venv.bak/
+
+# Spyder project settings
+.spyderproject
+.spyproject
+
+# Rope project settings
+.ropeproject
+
+# mkdocs documentation
+/site
+
+# mypy
+.mypy_cache/
+.dmypy.json
+dmypy.json
+
+# Pyre type checker
+.pyre/
+
+# pytype static type analyzer
+.pytype/
+
+# Cython debug symbols
+cython_debug/
+
+# PyCharm
+#   JetBrains specific template is maintained in a separate JetBrains.gitignore that can
+#   be found at https://github.com/github/gitignore/blob/main/Global/JetBrains.gitignore
+#   and can be added to the global gitignore or merged into this file.  For a more nuclear
+#   option (not recommended) you can uncomment the following to ignore the entire idea folder.
+# .idea/
+
+# Abstra
+#   Abstra is an AI-powered process automation framework.
+#   Ignore directories containing user credentials, local state, and settings.
+#   Learn more at https://abstra.io/docs
+.abstra/
+
+# Visual Studio Code
+#   Visual Studio Code specific template is maintained in a separate VisualStudioCode.gitignore 
+#   that can be found at https://github.com/github/gitignore/blob/main/Global/VisualStudioCode.gitignore
+#   and can be added to the global gitignore or merged into this file. However, if you prefer, 
+#   you could uncomment the following to ignore the entire vscode folder
+# .vscode/
+# Temporary file for partial code execution
+tempCodeRunnerFile.py
+
+# Ruff stuff:
+.ruff_cache/
+
+# PyPI configuration file
+.pypirc
+
+# Marimo
+marimo/_static/
+marimo/_lsp/
+__marimo__/
+
+# Streamlit
+.streamlit/secrets.toml
+
+# tensorboard_logs
+tensorboard_logs/*
+
+# Models (because too large)
+models/*
+
+# Videos
+videos/*
+
+# Demonstrations
+demonstrations/*
+</file>
+
+<file path="src/modes/evaluate.py">
+import time
+import numpy as np
+from stable_baselines3 import PPO
+import torch
+import sounddevice as sd
+
+from src.rendering.dashboard import get_dashboard
+from src.utils import utils
+
+def load_model(model_name: str, state):
+    config = utils.load_config(model_name)
+    env = utils.build_vectorized_env(config, render_mode="rgb_array", custom_state=state) # Will trigger recording and live view.
+    model = utils.load_model(model_name, env, config) 
+
+    return config, model, env
+
+def get_action_lookup(env):
+    """Retrieves the 12-dim action array list from SuperMarioKartActionWrapperV1."""
+    if hasattr(env, "get_attr"):
+        return env.get_attr("_actions")[0]
+    curr = env
+    while hasattr(curr, "env"):
+        if hasattr(curr, "_actions"):
+            return curr._actions
+        curr = curr.env
+    return getattr(curr, "_actions", None)
+
+def evaluate_model(model_name: str, state_name: str) -> None:
+    dashboard = None    
+    try:
+        config, model, env = load_model(model_name, state_name)
+
+        print(f"[EVAL] Loading {model_name} for evaluation...")
+        obs = env.reset()
+
+        action_map = get_action_lookup(env)
+
+        # Extract real pixel dimensions using our bulletproof formatter
+        try:
+            # If using a standard single environment
+            display_frame = env.unwrapped.get_screen()
+        except AttributeError:
+            # If using a Vectorized environment (make_vec_env)
+            display_frame = env.envs[0].unwrapped.get_screen()
+        h, w, _ = display_frame.shape
+
+        # Initialize dashboard with correct 224x256 dimensions
+        dashboard = get_dashboard(h, w)
+
+        target_fps = 60
+        frame_time = 1.0 / target_fps
+
+        try:
+            audio_stream = sd.OutputStream(samplerate=32000, channels=2, dtype='int16')
+            audio_stream.start()
+        except Exception as e:
+            print(f"[Warning] Could not connect to audio device. Running silently. ({e})")
+            audio_stream = None
+
+        while dashboard.is_running():
+            start_time = time.perf_counter()
+
+            # Extract AI state.
+            with torch.no_grad():
+                # Convert the SB3 observation into a PyTorch tensor
+                obs_tensor, _ = model.policy.obs_to_tensor(obs)
+                
+                # 1. Ask the Critic network for the V-Value (Anxiety/Confidence)
+                critic_value = model.policy.predict_values(obs_tensor).item()
+                
+                # 2. Ask the Actor network for the probability distribution of actions
+                distribution = model.policy.get_distribution(obs_tensor)
+                # Extract the raw float probabilities (assumes Discrete action space)
+                action_probs = distribution.distribution.probs.cpu().numpy()[0]
+
+            # Model prediction uses the original PyTorch-ordered obs (with all 12 channels)
+            ai_action, _states = model.predict(obs, deterministic=True)
+            obs, rewards, dones, infos = env.step(ai_action)
+
+            discrete_id = int(ai_action[0] if isinstance(ai_action, np.ndarray) and ai_action.ndim > 0 else ai_action)
+            snes_action = action_map[discrete_id] if action_map is not None else np.zeros(12, dtype=np.int8)
+
+            # Extract and format values for the DPG widgets
+            try:
+                # If using a standard single environment
+                current_frame = env.unwrapped.get_screen()
+            except AttributeError:
+                # If using a Vectorized environment (make_vec_env)
+                current_frame = env.envs[0].unwrapped.get_screen()
+            
+            current_info = infos[0] if isinstance(infos, (list, tuple, np.ndarray)) else infos
+            current_reward = float(rewards[0]) if isinstance(rewards, (list, tuple, np.ndarray)) else float(rewards)
+
+            # Inject AI state.
+            current_info = current_info.copy()
+            current_info["critic_value"] = critic_value
+            current_info["action_probs"] = action_probs
+
+            frames_to_render = current_info.get("skipped_frames", [current_frame])
+            audio_to_play = current_info.get("skipped_audio", [])
+            if not audio_to_play:
+                try:
+                    audio_to_play = [env.unwrapped.em.get_audio()]
+                except AttributeError:
+                    pass
+
+            # If there have been frames skipped this will correctly render them.
+            for i, frame in enumerate(frames_to_render):
+                # For all skipped frames we need to restart the counter.
+                if i > 0:
+                    start_time = time.perf_counter()
+
+                # Safe texture and telemetry update
+                current_info["audio_chunk"] = audio_to_play[i]
+                dashboard.update(
+                    obs=frame,
+                    action=snes_action,
+                    info=current_info,
+                    reward=current_reward
+                )
+
+                if audio_stream is not None and i < len(audio_to_play):
+                # The audio buffer naturally locks the loop to 60 FPS
+                    audio_stream.write(audio_to_play[i])
+                else:
+                    # If audio failed or is missing, use manual sleep to prevent fast-forwarding
+                    elapsed = time.perf_counter() - start_time
+                    time_to_sleep = frame_time - elapsed
+                    if time_to_sleep > 0:
+                        time.sleep(time_to_sleep)
+
+            is_done = dones[0] if isinstance(dones, (list, tuple, np.ndarray)) else dones
+            if is_done:
+                print("Episode finished. Resetting...")
+
+    except KeyboardInterrupt:
+        print("\n[SYSTEM] Run interrupted by user. Cleaning up...")
+    finally:
+        env.close()
+        if dashboard is not None:
+            dashboard.close()
+        print("[SYSTEM] Environment closed.")
+</file>
+
+<file path="src/wrappers/obs_wrappers.py">
+# wrappers/observation_wrappers.py
+import math
+import warnings
+import ast
+
+import cv2
+import gymnasium as gym
+import numpy as np
+from gymnasium import spaces
+
+import src.config.config as cfg
+
+from src.utils.rom_tables import load_ai_targets
+from src.utils.track_geometry import TrackWaypoints
+
+class RamFeatureExtractor:
+    """RAM variables + ROM waypoints -> one float32 feature vector in [-1, 1].
+
+    Plain class (not a wrapper), so any wrapper can share it and the ROM is parsed once.
+
+    Layout:  scalars | surface one-hot (+ "other") | sin, cos of heading |
+             (sin, cos, distance) per lookahead waypoint | waypoint-valid flag
+    """
+
+    # variable -> value that maps to 1.0. Zero-centred, so a signed speed keeps its sign.
+    SCALARS = {"kart1_speed": 1200.0, "item_box": 15.0, "coins": 10.0, "isTurnedAround": 1.0}
+    # Known surface ids from the current integration; unknown values use the "other" slot.
+    # Keep this tuple in sync with termination_wrappers.py and reward_wrappers.py.
+    SURFACES = (64, 84, 128, 40, 32, 34)
+    REQUIRED = ("surface", "kart1_direction", "kart1_X", "kart1_Y", "course", "current_checkpoint")
+
+    def __init__(self, waypoints: TrackWaypoints, n_lookahead: int = 2, dist_cap: float = 256.0):
+        self.waypoints = waypoints
+        self.n_lookahead = n_lookahead
+        self.dist_cap = dist_cap  # distances beyond this (in kart-position units) all read as 1.0
+        self.size = len(self.SCALARS) + len(self.SURFACES) + 1 + 2 + 3 * n_lookahead + 1
+        self.space = spaces.Box(low=-1.0, high=1.0, shape=(self.size,), dtype=np.float32)
+        self._keys_checked = False
+        self._courses_checked = set()
+
+    def _check_keys(self, info):
+        missing = [k for k in (*self.SCALARS, *self.REQUIRED) if k not in info]
+        if missing:
+            raise KeyError(f"RAM variables missing from data.json / lookup_all(): {missing}")
+        self._keys_checked = True
+
+    def _check_course(self, course, info):
+        """One-off sanity check: the game's checkpoint count should match the ROM waypoint count."""
+        self._courses_checked.add(course)
+        total = info.get("totalCheckpoints")
+        if total is not None and self.waypoints.has_course(course) and self.waypoints.count(course) != total:
+            return # Ignore the check for now, probably a battle course thhat is offending.
+            warnings.warn(
+                f"course {course}: ROM has {self.waypoints.count(course)} AI targets but the game reports "
+                f"totalCheckpoints={total}. If this is wrong for every course, current_checkpoint probably "
+                f"doesn't index the AI targets, or the target record size is off."
+            )
+
+    def __call__(self, info) -> np.ndarray:
+        if not self._keys_checked:
+            self._check_keys(info)
+
+        features = [float(np.clip(info[name] / scale, -1.0, 1.0)) for name, scale in self.SCALARS.items()]
+
+        surface = info["surface"]
+        features += [float(surface == s) for s in self.SURFACES]
+        features.append(float(surface not in self.SURFACES))
+
+        heading = info["kart1_direction"]
+        theta = heading / 256.0 * 2.0 * math.pi  # continuous at the 255 -> 0 wrap
+        features += [math.sin(theta), math.cos(theta)]
+
+        course, cp = info["course"], info["current_checkpoint"]
+        kx, ky = info["kart1_X"] / 4.0, info["kart1_Y"] / 4.0 # We divide by 4 because the position is stored as "sub-pixels"
+        valid = self.waypoints.has_course(course)
+        if valid and course not in self._courses_checked:
+            self._check_course(course, info)
+
+        for i in range(self.n_lookahead):
+            if valid:
+                tx, ty = self.waypoints.target(course, cp, ahead=i)
+                rel = self.waypoints.relative_angle(kx, ky, heading, tx, ty)
+                dist = min(math.hypot(tx - kx, ty - ky), self.dist_cap) / self.dist_cap
+                features += [math.sin(rel), math.cos(rel), dist]
+            else:
+                features += [0.0, 0.0, 0.0]
+        features.append(1.0 if valid else 0.0)
+
+        return np.asarray(features, dtype=np.float32)
+
+
+def make_ram_extractor(rom_path=None, *, n_lookahead: int = 2, dist_cap: float = 256.0,
+                       **waypoint_kwargs) -> RamFeatureExtractor:
+    """Build an extractor from the ROM. waypoint_kwargs go to TrackWaypoints (scale, index_offset, ...)."""
+    targets = load_ai_targets(rom_path)
+    return RamFeatureExtractor(TrackWaypoints(targets, **waypoint_kwargs), n_lookahead, dist_cap)
+
+class ImagePreprocessor:
+    """Crop -> grayscale -> resize for an (H, W, 3) uint8 frame. Output stays (h, w, 1) uint8.
+ 
+    Plain class (not a wrapper) so the image-only and hybrid wrappers share it.
+ 
+    size       (width, height) of the output. (84, 84) is the usual PPO default.
+    grayscale  False keeps 3 colour channels (worth testing if image-only: sand vs road can look alike in gray).
+    crop       (top, bottom, left, right) pixels to cut off the ORIGINAL frame before resizing, e.g. the HUD/sky.
+               Look at a real frame before choosing; None keeps everything.
+    """
+ 
+    def __init__(self, in_space, size=(84, 84), grayscale=True, crop=None):
+        if isinstance(crop, str):
+            crop = None if crop.startswith("None") else ast.literal_eval(crop)
+        if isinstance(size, str):
+            size = None if size.startswith("None") else ast.literal_eval(size)
+        if not (isinstance(in_space, spaces.Box) and in_space.dtype == np.uint8 and len(in_space.shape) == 3):
+            raise ValueError(f"ImagePreprocessor needs a uint8 (H, W, C) Box, got {in_space}")
+        h, w, c = in_space.shape
+        top, bottom, left, right = crop or (0, 0, 0, 0)
+        if top + bottom >= h or left + right >= w or min(top, bottom, left, right) < 0:
+            raise ValueError(f"crop {crop} doesn't fit a {w}x{h} frame")
+        if grayscale and c != 3:
+            raise ValueError(f"grayscale needs a 3-channel frame, got {c} channels")
+        self.size, self.grayscale = tuple(size), grayscale
+        self._rows = slice(top, h - bottom)
+        self._cols = slice(left, w - right)
+        out_c = 1 if grayscale else c
+        self.space = spaces.Box(low=0, high=255, shape=(self.size[1], self.size[0], out_c), dtype=np.uint8)
+ 
+    def __call__(self, frame: np.ndarray) -> np.ndarray:
+        frame = frame[self._rows, self._cols]
+        if self.grayscale:
+            frame = cv2.cvtColor(frame, cv2.COLOR_RGB2GRAY)
+        frame = cv2.resize(frame, self.size, interpolation=cv2.INTER_AREA)  # INTER_AREA = best for shrinking
+        return frame.reshape(self.space.shape)  # cv2 drops the channel axis for 1-channel images
+
+
+class RetroImageObservationWrapper(gym.ObservationWrapper):
+    """Preprocessed image (crop / grayscale / resize). Pass size=None to keep the raw frame."""
+
+    CHOICES = {
+        "size": {
+            "84x84 (PPO Standard)": (84, 84),
+            "64x64 (Fast)": (64, 64),
+            "128x128 (High Res)": (128, 128),
+            "Raw Frame (No Resize)": None,
+        },
+        "crop": {
+            "None (Full Frame)": None,
+            "Bottom Screen Only / Split-Screen Crop (112, 0, 0, 0)": (112, 0, 0, 0),
+            "Trim HUD & Bottom Map (20, 112, 0, 0)": (20, 112, 0, 0),
+        },
+    }
+
+    def __init__(self, env, size=(84, 84), grayscale: bool = True, crop=None):
+        super().__init__(env)
+        # Note: JSON serializes tuples as lists, so ImagePreprocessor already converts `tuple(size)`
+        self.preprocess = None if size is None else ImagePreprocessor(env.observation_space, size, grayscale, crop)
+        if self.preprocess:
+            self.observation_space = self.preprocess.space
+
+    def observation(self, obs):
+        return self.preprocess(obs) if self.preprocess else obs
+
+
+class NormalizedRamObservationWrapper(gym.ObservationWrapper):
+    """Normalized RAM + ROM waypoint features"""
+
+    CHOICES = {
+        "n_lookahead": [1, 2, 3, 4, 5],
+        "dist_cap": [128.0, 256.0, 512.0],
+    }
+
+    def __init__(self, env, n_lookahead: int = 2, dist_cap: float = 256.0, **extractor_kwargs):
+        super().__init__(env)
+        self.extractor = make_ram_extractor(
+            cfg.BASE_DIR.parent / "data/SuperMarioKart-Snes/rom.sfc",
+            n_lookahead=n_lookahead,
+            dist_cap=dist_cap,
+            **extractor_kwargs,
+        )
+        self.observation_space = self.extractor.space
+
+    def observation(self, obs):
+        return self.extractor(self.env.unwrapped.data.lookup_all())
+
+
+class HybridImageRamWrapper(gym.ObservationWrapper):
+    """Hybrid Image & Normalized RAM"""
+
+    CHOICES = {
+        **RetroImageObservationWrapper.CHOICES,
+        **NormalizedRamObservationWrapper.CHOICES,
+    }
+
+    def __init__(
+        self,
+        env,
+        size=(84, 84),
+        grayscale: bool = True,
+        crop=None,
+        n_lookahead: int = 2,
+        dist_cap: float = 256.0,
+        **extractor_kwargs,
+    ):
+        super().__init__(env)
+        self.preprocess = ImagePreprocessor(env.observation_space, size=size, grayscale=grayscale, crop=crop)
+        self.extractor = make_ram_extractor(
+            cfg.BASE_DIR.parent / "data/SuperMarioKart-Snes/rom.sfc",
+            n_lookahead=n_lookahead,
+            dist_cap=dist_cap,
+            **extractor_kwargs,
+        )
+        self.observation_space = spaces.Dict({
+            "image": self.preprocess.space,
+            "ram": self.extractor.space,
+        })
+
+    def observation(self, obs):
+        return {"image": self.preprocess(obs), "ram": self.extractor(self.env.unwrapped.data.lookup_all())}
+</file>
+
+<file path="src/wrappers/reward_wrappers.py">
+# wrappers/progress_reward_wrapper.py
+import numpy as np
+import gymnasium as gym
+import src.config.config as cfg
+
+from src.utils.track_geometry import TrackWaypoints
+from src.utils.rom_tables import load_ai_targets
+
+# Surface IDs live here so a snapshotted model's reward doesn't change when new tracks add IDs.
+ROAD_SURFACE = 64
+SAND_SURFACE = 84
+WALL_SURFACE = 128
+FALL_SURFACE = 40
+VOID_SURFACE = 32
+DEEP_WATER_SURFACE = 34
+
+
+class ProgressShapingRewardWrapper(gym.RewardWrapper):
+    """
+    Potential-based progress reward with *implicit* speed incentive.
+
+    Core idea
+    ---------
+    reward_t = progress_reward * (Phi_t - Phi_{t-1})  -  small penalties
+
+    Phi = continuous distance around the track measured in LAPS (checkpoint index
+    plus fractional projection between consecutive waypoints, divided by the
+    number of checkpoints). Consequences:
+
+    * Track-agnostic: one full lap is worth `progress_reward` on every track,
+      regardless of length or checkpoint count.
+    * Speed is never rewarded directly. Going faster simply collects the same
+      total lap reward in fewer ticks, which (with discount gamma < 1 and a tiny
+      per-tick cost) makes fast driving better *only if it keeps making progress*.
+    * Symmetric (backward motion is negative), so no oscillation / farming exploits.
+    * Dense and smooth, unlike discrete checkpoint pulses, so credit assignment
+      is easier and no hand-tuned "decay" window is needed.
+
+    Anti-crash terms
+    ----------------
+    * Wall contact penalty (surface) plus a collision penalty proportional to a
+      sudden speed loss, which is generic across tracks and catches bumps that
+      the surface ID misses.
+    * Stuck truncation carries a terminal penalty, so "drive into the wall and
+      wait for the reset" is strictly worse than driving on. (Without this, a
+      net-negative reward stream makes ending the episode attractive.)
+    """
+
+    CHOICES = {
+        "progress_reward": {
+            "5.0 (Low)": 5.0,
+            "10.0 (Standard)": 10.0,
+            "20.0 (High)": 20.0,
+        },
+        "tick_penalty": {
+            "0.0 (Off)": 0.0,
+            "0.0005 (Light - Default)": 0.0005,
+            "0.001 (Standard)": 0.001,
+        },
+        "wall_penalty": {
+            "0.01 (Light)": 0.01,
+            "0.02 (Standard)": 0.02,
+            "0.05 (Strict)": 0.05,
+        },
+        "crash_penalty": {
+            "0.25 (Light)": 0.25,
+            "0.5 (Standard)": 0.5,
+            "1.0 (Strict)": 1.0,
+        },
+        "stuck_penalty": {
+            "0.5 (Light)": 0.5,
+            "1.0 (Standard)": 1.0,
+            "2.0 (Strict)": 2.0,
+        },
+        "max_ticks_without_progress": {
+            "180 (~3 seconds - Fast Reset)": 180,
+            "300 (~5 seconds)": 300,
+            "500 (~8.3 seconds)": 500,
+        },
+    }
+
+    def __init__(
+        self,
+        env,
+        progress_reward: float = 10.0,       # reward for one full lap of forward progress
+        tick_penalty: float = 0.0005,        # tiny constant time cost (implicit speed pressure)
+        wall_penalty: float = 0.02,          # per tick while touching a wall surface
+        offroad_penalty: float = 0.005,      # per tick on sand / water / void (non-road, non-wall)
+        crash_penalty: float = 0.5,          # scaled by fraction of speed lost in one tick
+        crash_speed_drop: float = 0.3,       # fraction of speed lost in one tick that counts as a crash
+        crash_min_speed: float = 200.0,      # ignore "crashes" below this prior speed
+        turned_around_penalty: float = 0.005,
+        stuck_penalty: float = 1.0,          # terminal penalty when truncated for no progress
+        max_ticks_without_progress: int = 300,
+        progress_epsilon: float = 1e-4,      # min new best progress (laps) to reset the stuck timer
+    ):
+        super().__init__(env)
+        self.progress_reward = progress_reward
+        self.tick_penalty = tick_penalty
+        self.wall_penalty = wall_penalty
+        self.offroad_penalty = offroad_penalty
+        self.crash_penalty = crash_penalty
+        self.crash_speed_drop = crash_speed_drop
+        self.crash_min_speed = crash_min_speed
+        self.turned_around_penalty = turned_around_penalty
+        self.stuck_penalty = stuck_penalty
+        self.max_ticks_without_progress = max_ticks_without_progress
+        self.progress_epsilon = progress_epsilon
+
+        targets = load_ai_targets(cfg.BASE_DIR.parent / "data/SuperMarioKart-Snes/rom.sfc")
+        self.waypoints = TrackWaypoints(targets)
+
+        self._reset_state()
+
+    # ------------------------------------------------------------------ state
+    def _reset_state(self):
+        self.prev_progress = None   # in laps
+        self.best_progress = None   # in laps
+        self.prev_speed = 0.0
+        self.ticks_since_progress = 0
+
+    # --------------------------------------------------------------- progress
+    def _progress(self, info):
+        """Continuous progress in laps, or None if info is unusable."""
+        n = max(info.get("totalCheckpoints", 1), 1)
+        # Lap may start at 128 or 0; we only ever use differences, so the offset cancels.
+        base = info.get("lap", 0) * n + info.get("current_checkpoint", 0)
+
+        frac = 0.0
+        course = info.get("course")
+        if course is not None and self.waypoints.has_course(course):
+            cp = info.get("current_checkpoint", 0)
+            # ASSUMPTION: ahead=0 is the waypoint of the current checkpoint and ahead=1 the next one.
+            # Verify once: `frac` should sweep ~0 -> ~1 between two checkpoint increments.
+            ax, ay = self.waypoints.target(course, cp, ahead=0)
+            bx, by = self.waypoints.target(course, cp, ahead=1)
+            kx = info.get("kart1_X", 0.0) / 4.0   # /4: sub-pixel storage
+            ky = info.get("kart1_Y", 0.0) / 4.0
+            sx, sy = bx - ax, by - ay
+            seg_len2 = sx * sx + sy * sy
+            if seg_len2 > 1e-6:
+                frac = float(np.clip(((kx - ax) * sx + (ky - ay) * sy) / seg_len2, 0.0, 1.0))
+
+        return (base + frac) / n, n
+
+    # ------------------------------------------------------------------ gym
+    def reset(self, **kwargs):
+        obs, info = self.env.reset(**kwargs)
+        self._reset_state()
+        return obs, info
+
+    def step(self, action):
+        obs, _, terminated, truncated, info = self.env.step(action)
+
+        progress, n = self._progress(info)
+        speed = float(info.get("kart1_speed", 0.0))
+        surface = info.get("surface", ROAD_SURFACE)
+
+        # First frame: lock in the starting offset, no free reward.
+        if self.prev_progress is None:
+            self.prev_progress = self.best_progress = progress
+            self.prev_speed = speed
+            return obs, 0.0, terminated, truncated, info
+
+        # --- Progress (potential-based, symmetric) ---
+        delta = progress - self.prev_progress
+        # Ignore glitches / respawns / lap-counter jumps (> 3 checkpoints in one tick)
+        if abs(delta) * n > 3:
+            delta = 0.0
+        reward = self.progress_reward * delta
+        self.prev_progress = progress
+
+        # --- Stuck detection uses best-ever progress, so wiggling can't reset it ---
+        if progress > self.best_progress + self.progress_epsilon:
+            self.best_progress = progress
+            self.ticks_since_progress = 0
+        else:
+            self.ticks_since_progress += 1
+
+        # --- Small constant time cost ---
+        reward -= self.tick_penalty
+
+        # --- Surface penalties ---
+        if surface == WALL_SURFACE:
+            reward -= self.wall_penalty
+        elif surface != ROAD_SURFACE:
+            reward -= self.offroad_penalty
+
+        if info.get("isTurnedAround", 0) > 0:
+            reward -= self.turned_around_penalty
+
+        # --- Collision: sudden speed loss (generic, works on every track) ---
+        if self.prev_speed > self.crash_min_speed:
+            drop = (self.prev_speed - speed) / self.prev_speed
+            if drop > self.crash_speed_drop:
+                reward -= self.crash_penalty * drop
+        self.prev_speed = speed
+
+        # --- Stuck truncation with terminal penalty ---
+        if self.ticks_since_progress >= self.max_ticks_without_progress:
+            truncated = True
+            info["TimeLimit.truncated"] = not terminated
+            reward -= self.stuck_penalty
+
+        return obs, reward, terminated, truncated, info
+</file>
+
+<file path="README.md">
+# smk-ml-project
+
+### How to run
+
+In order to run the project, you will need to set a few things up first. 
+
+**1. System Dependencies**  
+Building `stable-retro` (a fork of gym-retro) requires certain C++ static libraries on Linux. If you are on Fedora, for example, you will need to install this before syncing your Python packages:
+```bash
+sudo dnf install libstdc++-static
+```
+(More information on stable-retro can be found [here](https://www.stableretro.com/))  
+
+**2. Install Python Dependencies**  
+This project uses uv for package management. Initialize the virtual environment and install all required libraries by running this in the root directory:
+```bash
+uv sync
+```
+
+**3. Obtain and Import the ROM**  
+You will need to obtain a valid Super Mario Kart SNES ROM from a legal source. stable-retro does not come with the game files.
+After obtaining the rom, you will need to put it in the ***data/SuperMarioKart-Snes*** directory and name it ***rom.sfc***
+> ***Note:*** please obtain a USA version of the rom as europe and japan have different internal mappings and/or display frequencies and should therefore not work in this project.
+
+**4. Run the Project**  
+Make sure to always run your scripts through the uv virtual environment so it can locate the installed packages:
+```bash
+uv run start
+```
+
+### Training Rules
+
+1. Whenever a Wrapper is used by a model you care about, you are to no longer change the code or class name of that wrapper. If you want to modify and iterate on it, make another class!
+
+### Important RAM States.
+
+#### "surface"
+
+64 = Road,
+84 = Offroad
+128 = Wall
+
+// TODO: Look for a lot more handy ram states
+
+RAM VALUES: https://datacrystal.tcrf.net/wiki/Super_Mario_Kart/RAM_map
+</file>
+
+<file path="pyproject.toml">
+[project]
+name = "src"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "Alexander Nollet", email = "alexanderacj13@gmail.com" },
+    { name = "Sebastien Harris", email = "" }
+]
+requires-python = ">=3.10"
+dependencies = [
+    "gymnasium[other]<1.0.0",
+    "imageio[ffmpeg]>=2.38.0",
+    "opencv-python>=5.0.0.93",
+    "questionary>=2.1.1",
+    "stable-baselines3[extra]>=2.9.0",
+    "stable-retro<1.0.0",
+    "pygame>=2.5.0",
+    "rich>=15.0.0",
+    "tensorboard>=2.21.0",
+    "dearpygui>=2.3.1",
+    "mss>=10.2.0",
+    "imageio-ffmpeg>=0.6.0",
+    "sounddevice>=0.5.6",
+    "imitation>=1.0.0",
+]
+
+[project.scripts]
+start = "src.main:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src"]
+</file>
+
+<file path="src/config/config.py">
+import json
+import sys
+import ast
+import inspect
+import importlib
+import importlib.util
+import hashlib
+from dataclasses import dataclass, asdict, field
+from pathlib import Path
+from functools import partial
+from datetime import datetime
+
+import questionary
+import gymnasium as gym
+import stable_retro
+from rich.console import Console
+from rich.table import Table
+
+import src.wrappers.action_wrappers as actions
+import src.wrappers.obs_wrappers as observations
+import src.wrappers.reward_wrappers as rewards
+from src.wrappers.frameskip import SkipFrame
+from src.wrappers.state_wrappers import RandomStateWrapper
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+MODELS_DIR = (BASE_DIR.parent / "models").resolve()
+VIDEO_DIR = (BASE_DIR.parent / "videos").resolve()
+LOGS_DIR = (BASE_DIR.parent / "tensorboard-logs").resolve()
+MODELS_DIR.mkdir(parents=True, exist_ok=True)
+
+# Layout inside a model directory:
+#   <model_name>/config.json                    <- training settings only (frameskip, framestack, hyperparams, total steps)
+#   <model_name>/notes.md                       <- one commit-style line per note
+#   <model_name>/wrappers/manifest.json         <- wrapper specs, track history, and data hashes
+#   <model_name>/wrappers/observation.py        <- snapshot of the observation wrapper's module
+#   <model_name>/wrappers/action.py             <- snapshot of the action wrapper's module
+#   <model_name>/wrappers/termination.py        <- snapshot of the episode-boundary wrapper's module
+#   <model_name>/wrappers/rewards/reward_0.py   <- one snapshot per reward in the history
+#   <model_name>/wrappers/rewards/reward_1.py
+WRAPPERS_SUBDIR = "wrappers"
+REWARDS_SUBDIR = "rewards"
+MANIFEST_NAME = "manifest.json"
+
+# Dataclass fields that live in the manifest instead of config.json
+MANIFEST_FIELDS = ("observation_wrapper", "action_wrapper", "termination_wrapper", "history")
+DEFAULT_TERMINATION_WRAPPER = ("src.wrappers.termination_wrappers.RaceTerminationWrapper", {})
+GAME_NAME = "SuperMarioKart-Snes"
+GAME_DATA_DIR = (BASE_DIR.parent / "data" / GAME_NAME).resolve()
+
+
+def get_wrapper_params(wrapper_cls: type[gym.Wrapper]) -> dict:
+    """Returns a dict of {param_name: default_value} for a wrapper class."""
+    if hasattr(wrapper_cls, "PARAMS") and isinstance(wrapper_cls.PARAMS, dict):
+        return dict(wrapper_cls.PARAMS)
+
+    params = {}
+    sig = inspect.signature(wrapper_cls.__init__)
+    for name, param in sig.parameters.items():
+        if name in ("self", "env", "waypoints"):
+            continue
+        if param.kind in (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD):
+            continue
+        if param.default is not inspect.Parameter.empty:
+            params[name] = param.default
+
+    return params
+
+
+def parse_cli_value(raw: str, default_val):
+    """Safely converts a CLI string into the right Python type (handles None, tuples, ints, floats, strings)."""
+    raw = raw.strip()
+    if raw == "" or raw == str(default_val):
+        return default_val
+    if raw.lower() == "none":
+        return None
+
+    # For tuples, lists, dicts, or when the default is None, try literal_eval first (e.g. "(84, 84)" -> (84, 84))
+    if isinstance(default_val, (tuple, list, dict)) or default_val is None:
+        try:
+            val = ast.literal_eval(raw)
+            return tuple(val) if isinstance(default_val, tuple) and isinstance(val, list) else val
+        except (ValueError, SyntaxError):
+            return raw
+
+    target_type = type(default_val)
+    return target_type(raw)
+
+
+_NONE_SENTINEL = "__NONE__"
+
+
+def prompt_wrapper_kwargs(wrapper_cls: type[gym.Wrapper]) -> dict:
+    """Interactive CLI prompt: uses dropdown choices if defined in wrapper_cls.CHOICES, else safe text/confirm."""
+    defaults = get_wrapper_params(wrapper_cls)
+    if not defaults:
+        return {}
+
+    param_choices = getattr(wrapper_cls, "CHOICES", {})
+
+    print(f"\n--- Configure {wrapper_cls.__name__} ---")
+    custom_kwargs = {}
+
+    for name, default_val in defaults.items():
+        if name in param_choices:
+            options = param_choices[name]
+            # questionary.Choice falls back to returning `title` if `value is None`,
+            # so we swap None with _NONE_SENTINEL and restore it after .ask()
+            if isinstance(options, dict):
+                q_choices = [
+                    questionary.Choice(title=k, value=_NONE_SENTINEL if v is None else v)
+                    for k, v in options.items()
+                ]
+            else:
+                q_choices = [
+                    questionary.Choice(title=str(v), value=_NONE_SENTINEL if v is None else v)
+                    for v in options
+                ]
+
+            target_default = _NONE_SENTINEL if default_val is None else default_val
+            default_choice = next((c for c in q_choices if c.value == target_default), None)
+
+            ans = questionary.select(
+                f"  {name}:",
+                choices=q_choices,
+                default=default_choice,
+            ).ask()
+
+            custom_kwargs[name] = None if ans == _NONE_SENTINEL else ans
+
+        elif isinstance(default_val, bool):
+            custom_kwargs[name] = questionary.confirm(
+                f"  {name}:", default=default_val
+            ).ask()
+
+        else:
+            raw = questionary.text(
+                f"  {name}:", default=str(default_val)
+            ).ask()
+            custom_kwargs[name] = parse_cli_value(raw, default_val) if raw is not None else default_val
+
+    return custom_kwargs
+
+
+def get_and_select_wrapper(wrappers_script, wrapper_type: type[gym.Wrapper]) -> tuple[str, dict]:
+    """Prompts the user for a wrapper and its parameters, returning a JSON-serializable tuple."""
+    menu_choices = []
+
+    for class_name, cls in inspect.getmembers(wrappers_script, inspect.isclass):
+        if issubclass(cls, wrapper_type) and cls is not wrapper_type:
+            label = cls.__doc__.strip().splitlines()[0] if cls.__doc__ else class_name
+            menu_choices.append(
+                questionary.Choice(title=label, value=f"{wrappers_script.__name__}.{class_name}")
+            )
+
+    wrapper_path = questionary.select(
+        f"Select an {wrapper_type.__name__}:",
+        choices=menu_choices,
+    ).ask()
+
+    # Convert string path to actual class so we can inspect its __init__ parameters
+    wrapper_cls = str_to_class(wrapper_path)
+    kwargs = prompt_wrapper_kwargs(wrapper_cls)
+
+    # Return a JSON-friendly pair that stores both the class path and custom kwargs
+    return wrapper_path, kwargs
+
+
+def list_states() -> list[str]:
+    """Return the custom Super Mario Kart track states available in data/."""
+    data_dir = (BASE_DIR.parent / "data").resolve()
+    stable_retro.data.Integrations.add_custom_path(str(data_dir))
+    return sorted(str(state) for state in stable_retro.data.list_states(
+        GAME_NAME,
+        inttype=stable_retro.data.Integrations.CUSTOM,
+    ))
+
+
+def choose_states() -> list[str]:
+    """Interactively select one or more tracks for a training run."""
+    states = list_states()
+    if not states:
+        raise RuntimeError(f"No {GAME_NAME} states were found in {(BASE_DIR.parent / 'data')}")
+    selected = questionary.checkbox(
+        "Choose one or more tracks for training (Space to toggle, Enter to confirm).",
+        choices=states,
+    ).ask()
+    if selected is None:
+        raise KeyboardInterrupt
+    selected = list(dict.fromkeys(selected))
+    if not selected:
+        raise ValueError("Select at least one track before training.")
+    return selected
+
+
+def choose_single_state() -> str:
+    """Select one track for manual evaluation/playback."""
+    states = list_states()
+    if not states:
+        raise RuntimeError(f"No {GAME_NAME} states were found in {(BASE_DIR.parent / 'data')}")
+    selected = questionary.select("Choose a starting state.", choices=states).ask()
+    if selected is None:
+        raise KeyboardInterrupt
+    return str(selected)
+
+
+def normalize_states(value) -> list[str]:
+    """Normalize both the new list form and legacy single-state manifest values."""
+    if value is None:
+        return []
+    if isinstance(value, str):
+        return [value] if value else []
+    return list(dict.fromkeys(str(state) for state in value if state))
+
+
+def _state_file_path(state: str) -> Path:
+    filename = state if state.endswith(".state") else f"{state}.state"
+    return GAME_DATA_DIR / filename
+
+
+def hash_state_files(states: list[str]) -> dict[str, str | None]:
+    """Hash each selected savestate at the start of a training-history entry."""
+    hashes: dict[str, str | None] = {}
+    for state in states:
+        path = _state_file_path(state)
+        if not path.is_file():
+            hashes[state] = None
+            continue
+        digest = hashlib.sha256()
+        with path.open("rb") as file:
+            for chunk in iter(lambda: file.read(1024 * 1024), b""):
+                digest.update(chunk)
+        hashes[state] = digest.hexdigest()
+    return hashes
+
+
+def hash_data_directory() -> str | None:
+    """Hash the complete game integration directory for model provenance."""
+    if not GAME_DATA_DIR.is_dir():
+        return None
+    digest = hashlib.sha256()
+    for path in sorted(item for item in GAME_DATA_DIR.rglob("*") if item.is_file()):
+        digest.update(path.relative_to(GAME_DATA_DIR).as_posix().encode("utf-8"))
+        digest.update(b"\0")
+        with path.open("rb") as file:
+            for chunk in iter(lambda: file.read(1024 * 1024), b""):
+                digest.update(chunk)
+    return digest.hexdigest()
+
+
+HYPERPARAM_PRESETS = {
+    "Default (SB3)": {},
+    "Stable pixels": dict(
+        learning_rate=1e-4, n_steps=2048, batch_size=256,
+        n_epochs=4, target_kl=0.03, ent_coef=0.01
+    ),
+    "Fast / noisy": dict(
+        learning_rate=3e-4, n_steps=1024, batch_size=128,
+        n_epochs=10, ent_coef=0.0
+    ),
+    "RAM Optimized": dict(
+        learning_rate=3e-4, n_steps=2048, batch_size=64,
+        n_epochs=10, ent_coef=0.05, target_kl=0.05
+    ),
+}
+
+
+#
+# Spec helpers
+#
+# A "spec" is always a (class_path, kwargs) pair. JSON turns tuples into lists,
+# so everything coming from disk is normalised back through normalize_spec().
+#
+
+def normalize_spec(spec) -> tuple[str, dict]:
+    """Accepts (path, kwargs), [path, kwargs], {'name':..., 'kwargs':...} or a legacy path string."""
+    if isinstance(spec, str):
+        return spec, {}
+    if isinstance(spec, dict):
+        return spec["name"], dict(spec.get("kwargs", {}))
+    return spec[0], dict(spec[1])
+
+
+def restore_kwargs(cls: type, kwargs: dict) -> dict:
+    """JSON turns tuples into lists; use the class defaults to turn them back where needed."""
+    defaults = get_wrapper_params(cls)
+    restored = {}
+    for k, v in kwargs.items():
+        if isinstance(v, list) and isinstance(defaults.get(k), tuple):
+            v = tuple(v)
+        restored[k] = v
+    return restored
+
+
+def load_class_from_file(file_path: Path | str, class_name: str) -> type:
+    """Imports a backed-up wrapper module from disk and returns the requested class from it."""
+    file_path = Path(file_path).resolve()
+    module_name = f"_wrapper_snapshot_{abs(hash(str(file_path)))}"
+
+    if module_name in sys.modules:
+        return getattr(sys.modules[module_name], class_name)
+
+    spec = importlib.util.spec_from_file_location(module_name, file_path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[module_name] = module  # needed so dataclasses / inspect inside the module work
+    try:
+        spec.loader.exec_module(module)
+    except Exception:
+        sys.modules.pop(module_name, None)
+        raise
+    return getattr(module, class_name)
+
+
+def wrapper_relpath(role: str, index: int | None = None) -> Path:
+    """Where (relative to <model>/wrappers) the snapshot for a given wrapper lives."""
+    if role == "reward":
+        return Path(REWARDS_SUBDIR) / f"reward_{index}.py"
+    return Path(f"{role}.py")  # observation.py, action.py, termination.py
+
+
+@dataclass
+class ExperimentConfig:
+    observation_wrapper: tuple[str, dict]
+    action_wrapper: tuple[str, dict]
+    termination_wrapper: tuple[str, dict] = field(
+        default_factory=lambda: (DEFAULT_TERMINATION_WRAPPER[0], dict(DEFAULT_TERMINATION_WRAPPER[1]))
+    )
+    n_framestack: int = 1
+    n_frameskip: int = 1
+
+    total_timesteps_trained: int = 0
+    hyperparams: dict = field(default_factory=dict)
+
+    # History of selected track sets, rewards, provenance hashes, and training steps.
+    # Each entry: {"reward": (class_path, kwargs), "states": [str], "state_hashes": {}, "steps": int}
+    history: list[dict] = field(default_factory=list)
+
+    def __post_init__(self):
+        # Not a dataclass field, so it never gets written out.
+        # When set (by load()), wrappers are rebuilt from the backed-up code instead of live src/.
+        self._snapshot_dir: Path | None = None
+
+        self.observation_wrapper = normalize_spec(self.observation_wrapper)
+        self.action_wrapper = normalize_spec(self.action_wrapper)
+        self.termination_wrapper = normalize_spec(self.termination_wrapper)
+        for entry in self.history:
+            entry["reward"] = normalize_spec(entry["reward"])
+            # Backward compatibility for pre-track-randomization history entries.
+            if "states" not in entry:
+                entry["states"] = normalize_states(entry.get("state"))
+            else:
+                entry["states"] = normalize_states(entry["states"])
+            entry.pop("state", None)
+            entry.setdefault("state_hashes", {})
+            entry.setdefault("data_sha256", None)
+
+    #
+    # Backups
+    #
+
+    def _save_wrapper_code(self, model_dir: Path | str) -> None:
+        """
+        Snapshots every wrapper used by this experiment under <model_dir>/wrappers and
+        (re)writes manifest.json, which is the only place their class paths and kwargs are stored.
+
+        Snapshot files are write-once: if a file already exists it is the code the model
+        was actually trained with, so it is never overwritten by later (edited) src code.
+        The manifest is rewritten on every save (steps trained change, rewards get appended).
+        """
+        wrappers_dir = Path(model_dir) / WRAPPERS_SUBDIR
+        (wrappers_dir / REWARDS_SUBDIR).mkdir(parents=True, exist_ok=True)
+
+        manifest = {
+            "observation": self._save_single_wrapper(self.observation_wrapper, wrappers_dir, "observation"),
+            "action": self._save_single_wrapper(self.action_wrapper, wrappers_dir, "action"),
+            "termination": self._save_single_wrapper(self.termination_wrapper, wrappers_dir, "termination"),
+            "data_sha256": hash_data_directory(),
+            "rewards": [],
+        }
+
+        for i, entry in enumerate(self.history):
+            info = self._save_single_wrapper(entry["reward"], wrappers_dir, "reward", index=i)
+            info["states"] = normalize_states(entry.get("states"))
+            info["state_hashes"] = dict(entry.get("state_hashes", {}))
+            info["data_sha256"] = entry.get("data_sha256")
+            info["steps"] = entry.get("steps", 0)
+            manifest["rewards"].append(info)
+
+        with open(wrappers_dir / MANIFEST_NAME, "w") as f:
+            json.dump(manifest, f, indent=4, default=str)
+
+    def _save_single_wrapper(
+        self, spec: tuple[str, dict], wrappers_dir: Path, role: str, index: int | None = None
+    ) -> dict:
+        """Writes the wrapper's whole module to disk (once) and returns its manifest entry."""
+        class_path, kwargs = normalize_spec(spec)
+        class_name = class_path.rsplit(".", 1)[1]
+        rel = wrapper_relpath(role, index)
+        dest = wrappers_dir / rel
+
+        if not dest.exists():
+            try:
+                wrapper_cls = str_to_class(class_path)
+                module = sys.modules[wrapper_cls.__module__]
+                # Whole module, not just the class: keeps its imports and helper functions,
+                # so the backup can be imported on its own later.
+                source = inspect.getsource(module)
+                with open(dest, "w") as f:
+                    f.write(f"# Auto-backed up from {wrapper_cls.__module__} (class {class_name})\n\n")
+                    f.write(source)
+            except Exception as e:
+                print(f"[Warning] Could not backup source for {class_path}: {e}")
+
+        return {
+            "file": rel.as_posix(),
+            "class_path": class_path,
+            "kwargs": kwargs,
+        }
+
+    def _snapshot_file(self, role: str, index: int | None = None) -> Path | None:
+        if self._snapshot_dir is None:
+            return None
+        path = self._snapshot_dir / WRAPPERS_SUBDIR / wrapper_relpath(role, index)
+        return path if path.exists() else None
+
+    def _resolve(self, spec: tuple[str, dict], role: str, index: int | None = None) -> partial:
+        """Builds partial(cls, **kwargs), preferring the backed-up code when available."""
+        class_path, kwargs = normalize_spec(spec)
+        snapshot = self._snapshot_file(role, index)
+
+        if snapshot is not None:
+            cls = load_class_from_file(snapshot, class_path.rsplit(".", 1)[1])
+        else:
+            cls = str_to_class(class_path)
+
+        return partial(cls, **restore_kwargs(cls, kwargs))
+
+    @staticmethod
+    def load_manifest(model_dir: Path | str) -> dict:
+        """Read and migrate wrapper manifest fields from older project versions."""
+        with open(Path(model_dir) / WRAPPERS_SUBDIR / MANIFEST_NAME) as f:
+            manifest = json.load(f)
+
+        # Models created before Python-side episode boundaries have no termination
+        # entry.  They now receive the current fixed wrapper and will snapshot it
+        # on their next save.
+        manifest.setdefault("termination", None)
+        for reward_entry in manifest.get("rewards", []):
+            if "states" not in reward_entry:
+                reward_entry["states"] = normalize_states(reward_entry.get("state"))
+            else:
+                reward_entry["states"] = normalize_states(reward_entry["states"])
+            reward_entry.pop("state", None)
+            reward_entry.setdefault("state_hashes", {})
+            reward_entry.setdefault("data_sha256", None)
+        return manifest
+
+    #
+    # Notes
+    #
+
+    def add_note(self, model_dir: Path | str, message: str | None = None) -> None:
+        """Appends one commit-style line to <model_dir>/notes.md. Empty message = skip."""
+        if message is None:
+            message = questionary.text("Note for this save (Enter to skip):").ask()
+        if not message or not message.strip():
+            return
+
+        message = " ".join(message.split())  # keep it to a single line
+
+        if self.history:
+            idx = len(self.history) - 1
+            class_path, _ = normalize_spec(self.history[-1]["reward"])
+            states = ", ".join(normalize_states(self.history[-1].get("states"))) or "no track"
+            context = f"#{idx} {class_path.split('.')[-1]} @ {states}"
+        else:
+            context = "no reward yet"
+
+        stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
+        line = f"- {stamp} | {context} | {self.total_timesteps_trained:,} steps | {message}\n"
+
+        notes_path = Path(model_dir) / "notes.md"
+        is_new = not notes_path.exists()
+        with open(notes_path, "a", encoding="utf-8") as f:
+            if is_new:
+                f.write("# Notes\n\n")
+            f.write(line)
+
+    @staticmethod
+    def read_notes(model_dir: Path | str) -> list[str]:
+        """Returns the note lines (without the '# Notes' header) from <model_dir>/notes.md."""
+        notes_path = Path(model_dir) / "notes.md"
+        if not notes_path.exists():
+            return []
+        return [l.rstrip() for l in notes_path.read_text(encoding="utf-8").splitlines() if l.startswith("- ")]
+
+    @staticmethod
+    def print_notes(model_dir: Path | str, last: int = 5) -> None:
+        notes = ExperimentConfig.read_notes(model_dir)
+        if not notes:
+            return
+        print("\nRecent notes:")
+        for l in notes[-last:]:
+            print(f"  {l}")
+    #
+    # Accessors
+    #
+
+    def get_wrappers(self) -> list[partial]:
+        return [
+            self._resolve(self.observation_wrapper, "observation"),
+            self._resolve(self.action_wrapper, "action"),
+        ]
+
+    def get_termination_wrapper(self) -> partial:
+        return self._resolve(self.termination_wrapper, "termination")
+
+    def get_reward(self, index: int = -1) -> partial:
+        index = index % len(self.history)
+        return self._resolve(self.history[index]["reward"], "reward", index)
+
+    def get_states(self) -> list[str]:
+        """Return the list of tracks selected for the current reward-history entry."""
+        if not self.history:
+            raise ValueError("No training history exists; select a reward and track set first.")
+        states = normalize_states(self.history[-1].get("states"))
+        if not states:
+            raise ValueError("The current training history entry contains no track states.")
+        return states
+
+    def set_reward_and_state(self) -> None:
+        if len(self.history) > 0:
+            print()
+            console = Console()
+            table = Table(title="Training Reward History", show_header=True, header_style="bold magenta")
+
+            table.add_column("#", justify="right")
+            table.add_column("Reward Wrapper", style="cyan")
+            table.add_column("Parameters", style="yellow")
+            table.add_column("States", style="blue")
+            table.add_column("Steps Trained", justify="right", style="green")
+
+            for i, entry in enumerate(self.history):
+                class_path, kwargs = normalize_spec(entry["reward"])
+                wrapper_name = class_path.split(".")[-1]
+                params_str = ", ".join(f"{k}={v}" for k, v in kwargs.items()) or "defaults"
+
+                states_text = ", ".join(normalize_states(entry.get("states"))) or "-"
+                table.add_row(str(i), wrapper_name, params_str, states_text, f"{entry['steps']:,}")
+
+            console.print(table)
+            print()
+
+        reward = get_and_select_wrapper(rewards, gym.RewardWrapper)
+        states = choose_states()
+        self.history.append({
+            "reward": reward,
+            "states": states,
+            "state_hashes": hash_state_files(states),
+            "data_sha256": hash_data_directory(),
+            "steps": 0,
+        })
+
+    def add_steps(self, steps: int) -> None:
+        """Steps here is supposed to be the currently performed steps in that training session."""
+        self.total_timesteps_trained += steps
+        self.history[-1]["steps"] += steps
+
+    def get_environment(
+        self,
+        render_mode: str | None = None,
+        custom_state=None,
+        state_mode: str = "random",
+    ):
+        """Build the environment with state selection and episode boundaries innermost."""
+        if state_mode not in {"random", "cycle"}:
+            raise ValueError("state_mode must be 'random' or 'cycle'")
+
+        data_dir = (BASE_DIR.parent / "data").resolve()
+        stable_retro.data.Integrations.add_custom_path(str(data_dir))
+        selected_states = [str(custom_state)] if custom_state is not None else self.get_states()
+
+        env = stable_retro.make(
+            game=GAME_NAME,
+            inttype=stable_retro.data.Integrations.CUSTOM,
+            state=selected_states[0],
+            render_mode=render_mode,
+        )
+
+        # State selection must be innermost so every reset chooses the next
+        # track before RaceTerminationWrapper and all training wrappers reset.
+        if custom_state is None and len(selected_states) > 1:
+            env = RandomStateWrapper(
+                env,
+                states=selected_states,
+                mode=state_mode,
+                inttype=stable_retro.data.Integrations.CUSTOM,
+            )
+
+        env = self.get_termination_wrapper()(env)
+
+        for wrapper in self.get_wrappers():
+            env = wrapper(env)
+
+        env = self.get_reward()(env)
+
+        # Apply frameskip outside the reward and termination logic so these
+        # wrappers still observe every emulator frame.
+        if self.n_frameskip > 1:
+            env = SkipFrame(env, skip=self.n_frameskip)
+
+        return env
+
+    #
+    # Persistence
+    #
+
+    def save(self, dir: Path | str, note: str | None = None, prompt_note: bool = True) -> None:
+        """
+        Writes the model directory:
+          config.json   - training settings only
+          wrappers/     - snapshots + manifest.json (wrapper classes, kwargs, reward history)
+          notes.md      - appended to if `note` is given, or if prompt_note=True (asks interactively, Enter skips)
+        """
+        dir = Path(dir)
+        dir.mkdir(parents=True, exist_ok=True)
+
+        # Wrapper specs and the reward history live in the manifest, so they're left out here.
+        config = asdict(self)
+        for key in MANIFEST_FIELDS:
+            config.pop(key)
+
+        with open(dir / "config.json", "w") as f:
+            json.dump(config, f, indent=4)
+
+        self._save_wrapper_code(dir)
+
+        if note is not None or prompt_note:
+            self.add_note(dir, note)
+
+    @classmethod
+    def load(cls, filepath: Path | str, use_snapshots: bool = True) -> "ExperimentConfig":
+        """
+        Loads a config from a model directory or its config.json, merging in the wrapper
+        specs and reward history from wrappers/manifest.json.
+
+        With use_snapshots=True (default) wrappers are rebuilt from the code saved in
+        <model_dir>/wrappers, so editing src/ afterwards doesn't change old experiments.
+        Rewards added after loading (no snapshot yet) fall back to the live src code.
+        Pass use_snapshots=False to deliberately run the current src code instead.
+        """
+        filepath = Path(filepath)
+        if filepath.is_dir():
+            filepath = filepath / "config.json"
+        model_dir = filepath.parent
+
+        with open(filepath, "r") as f:
+            data = json.load(f)
+
+        manifest = cls.load_manifest(model_dir)
+        data["observation_wrapper"] = (manifest["observation"]["class_path"], manifest["observation"]["kwargs"])
+        data["action_wrapper"] = (manifest["action"]["class_path"], manifest["action"]["kwargs"])
+        termination = manifest.get("termination")
+        data["termination_wrapper"] = (
+            (termination["class_path"], termination.get("kwargs", {}))
+            if termination else DEFAULT_TERMINATION_WRAPPER
+        )
+        data["history"] = [
+            {
+                "reward": (r["class_path"], r.get("kwargs", {})),
+                "states": normalize_states(r.get("states", r.get("state"))),
+                "state_hashes": dict(r.get("state_hashes", {})),
+                "data_sha256": r.get("data_sha256"),
+                "steps": r.get("steps", 0),
+            }
+            for r in manifest.get("rewards", [])
+        ]
+
+        config = cls(**data)
+        if use_snapshots:
+            config._snapshot_dir = model_dir
+        return config
+
+    @classmethod
+    def build(cls) -> "ExperimentConfig":
+        action = get_and_select_wrapper(actions, gym.ActionWrapper)
+        obs = get_and_select_wrapper(observations, gym.ObservationWrapper)
+
+        hyperparams = questionary.select(
+            "PPO hyperparameters:", choices=list(HYPERPARAM_PRESETS)
+        ).ask()
+
+        n_frameskip = int(
+            questionary.text(
+                "How many frames to skip?",
+                default=str(4),
+                validate=lambda text: text.isdigit() and int(text) >= 1,
+            ).ask()
+        )
+
+        n_framestack = int(
+            questionary.text(
+                "How many frames to stack?",
+                default=str(4),
+                validate=lambda text: text.isdigit() and int(text) >= 1,
+            ).ask()
+        )
+
+        return cls(
+            observation_wrapper=obs,
+            action_wrapper=action,
+            hyperparams=HYPERPARAM_PRESETS[hyperparams],
+            n_framestack=n_framestack,
+            n_frameskip=n_frameskip
+        )
+
+
+#
+# String / Spec To Class conversion
+#
+
+def str_to_class(class_path: str) -> type:
+    if not class_path or class_path == "Default":
+        return None
+
+    module_name, class_name = class_path.rsplit(".", 1)
+    module = importlib.import_module(module_name)
+    return getattr(module, class_name)
+
+
+def spec_to_callable(spec: tuple | list | str) -> partial | type:
+    """Converts a (path, kwargs) pair (tuple or list) or a legacy class path string into a callable, using live src code."""
+    if isinstance(spec, (tuple, list)):
+        cls = str_to_class(spec[0])
+        return partial(cls, **restore_kwargs(cls, spec[1]))
+    return str_to_class(spec)
+</file>
+
+<file path="src/main.py">
+import sys
+import questionary
+import stable_retro
+from stable_baselines3 import PPO
+from stable_baselines3.common.logger import configure
+import multiprocessing
+from enum import Enum
+import subprocess
+import webbrowser
+import time
+import os
+from pathlib import Path
+import multiprocessing as mp
+import numpy as np
+import gc
+
+from imitation.algorithms import bc
+from imitation.data import rollout
+from src.modes import evaluate, play, train, pre_training
+from src.config import config as cfg
+from src.utils import utils
+
+class ProcessType(str, Enum):
+    TRAIN = "TRAIN"
+    EVALUATE = "EVALUATE"
+    PLAY = "PLAY"
+    EXIT = "EXIT"
+
+def start_tensorboard(log_dir: str | Path, port: int = 6006):
+    """Spawns TensorBoard in the background and opens the browser."""
+    url = f"http://localhost:{port}"
+    print(f"[SYSTEM] Booting TensorBoard on {url} ...")
+    try:
+        # Popen runs the process in the background without blocking Python
+        subprocess.Popen(
+            ["tensorboard", "--logdir", str(log_dir), "--port", str(port), "--reload_interval", "15"],
+            stdout=subprocess.DEVNULL, 
+            stderr=subprocess.DEVNULL
+        )
+        # Give the server 2 seconds to spin up before opening the browser
+        time.sleep(2)
+
+        # Try to open natively or via pwsh
+        if "WSL_DISTRO_NAME" in os.environ:
+            # We are in WSL: Ask Windows PowerShell to open the URL
+            subprocess.run(["powershell.exe", "-Command", f"Start-Process '{url}'"])
+        else:
+            # We are on a native OS: Use the standard Python library
+            webbrowser.open(url)
+
+    except FileNotFoundError:
+        print("[Warning] TensorBoard is not installed or not in PATH. Skipping.")
+    except Exception as e:
+        print(f"[Warning] Could not start TensorBoard: {e}")
+
+def main():
+    start_tensorboard(cfg.MODELS_DIR)
+
+    while True:
+        print()
+        print("=" * 50)
+        print("      SUPER MARIO KART - RL PIPELINE")
+        print("=" * 50)
+
+        # Prompt the user what they want to do.
+        process_type = questionary.select(
+            "What would you like to do?",
+            choices=[
+                questionary.Choice(title="Train", value=ProcessType.TRAIN),
+                questionary.Choice(title="Evaluate", value=ProcessType.EVALUATE),
+                questionary.Choice(title="Play", value=ProcessType.PLAY),
+                questionary.Choice(title="Exit", value=ProcessType.EXIT)
+            ]
+        ).ask()            
+
+        try:
+            match process_type:
+                case None | ProcessType.EXIT:
+                    print("[SYSTEM] Shutting Down...")
+                    break
+                
+                case ProcessType.TRAIN:
+                    train_mode = questionary.select(
+                        "How would you like to initialize the model?", 
+                        choices=[
+                            questionary.Choice(title="Start a NEW model from scratch", value="NEW"),
+                            questionary.Choice(title="CONTINUE training an existing model", value="CONTINUE"),
+                            questionary.Choice(title="IMITATION LEARNING (Pre-train a new model from an expert)", value="IL")
+                        ]
+                    ).ask()
+
+                    if not train_mode:
+                        continue # User cancelled
+
+                    # Ask user how many cores to use
+                    max_cores = multiprocessing.cpu_count()
+                    recommended = max(1, max_cores - 2)
+
+                    num_envs = int(questionary.text(
+                        f"How many parallel environments? (Max: {max_cores}, Recommended: {recommended})\n"
+                        "note: Each thread will consume about 2 gb of ram, so choose wisely.",
+                        default=str(recommended),
+                        validate=lambda text: text.isdigit() and 1 <= int(text) <= max_cores
+                    ).ask())
+
+                    # If we want a new model we'll first build the config, then 
+                    model_name: str
+                    config: cfg.ExperimentConfig
+                    env: stable_retro.RetroEnv
+                    model: PPO
+
+                    if train_mode == "NEW":
+                        config = cfg.ExperimentConfig.build()
+                        config.set_reward_and_state()
+                        env = utils.build_vectorized_env(config=config, num_envs=num_envs)
+
+                        model_name = (questionary.text("What do you want to call the model?").ask()).strip()
+
+                        policy_type = utils.policy_for(env.observation_space)
+                        optimal_device = "cpu" if policy_type == "MlpPolicy" else "auto"
+                        model = PPO(policy=policy_type, env=env, device=optimal_device, verbose=1, **config.hyperparams)
+
+                    elif train_mode == "CONTINUE":
+                        model_name = utils.choose_model()
+                        config = utils.load_config(model_name)
+                        config.set_reward_and_state()
+                        env = utils.build_vectorized_env(config=config, num_envs=num_envs)
+                        model = utils.load_model(model_name, env, config)
+
+                    elif train_mode == "IL":
+                        model_name, model, config, env = pre_training.run_imitation_learning(num_envs)
+
+                    # Add a logger to the model
+                    model_log_path = str(cfg.MODELS_DIR / model_name / "logs")
+                    logger = configure(model_log_path, ["stdout", "tensorboard"])
+                    model.set_logger(logger=logger)
+
+                    # Now get how much steps to continue training for.
+                    timesteps = int(questionary.text(
+                        "How many RL timesteps to train?", 
+                        default="50000",
+                        validate=lambda text: text.isdigit()
+                    ).ask())
+
+                    # Actually train the model.
+                    train.train_model(model_name, model, config, env, timesteps)
+                
+                case ProcessType.EVALUATE:
+                    model_name = utils.choose_model() # Prompt the model name.
+                    state_name = cfg.choose_single_state()
+                    ctx = mp.get_context("spawn")
+
+                    # Run the eval in a seperate process.
+                    p = ctx.Process(
+                        target=evaluate.evaluate_model,
+                        args=(model_name, state_name,)
+                    )
+                    p.start()
+                    p.join()
+
+                case ProcessType.PLAY:
+                    play.play_manual()
+
+        except KeyboardInterrupt:
+            print("\n[SYSTEM] Task interrupted by user. Returning to Main Menu...")
+        except Exception as e:
+            print(f"\n[ERROR] The task crashed: {e}")
+            print("Returning to Main Menu...")
+
+if __name__ == "__main__":
+    sys.exit(main())
+</file>
+
+</files>

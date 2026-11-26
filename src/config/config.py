@@ -21,6 +21,7 @@ import src.wrappers.obs_wrappers as observations
 import src.wrappers.reward_wrappers as rewards
 from src.wrappers.frameskip import SkipFrame
 from src.wrappers.state_wrappers import RandomStateWrapper
+from src.wrappers.termination_wrappers import RaceTerminationWrapper
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 MODELS_DIR = (BASE_DIR.parent / "models").resolve()
@@ -165,29 +166,48 @@ def get_and_select_wrapper(wrappers_script, wrapper_type: type[gym.Wrapper]) -> 
     return wrapper_path, kwargs
 
 
-def list_states() -> list[str]:
+def list_states(include_bank: bool = False) -> list[str]:
     """Return the custom Super Mario Kart track states available in data/."""
     data_dir = (BASE_DIR.parent / "data").resolve()
     stable_retro.data.Integrations.add_custom_path(str(data_dir))
-    return sorted(str(state) for state in stable_retro.data.list_states(
+    states = sorted(str(state) for state in stable_retro.data.list_states(
         GAME_NAME,
         inttype=stable_retro.data.Integrations.CUSTOM,
     ))
+    if not include_bank:
+        states = [s for s in states if "@cp" not in s]
+    return states
 
 
-def choose_states() -> list[str]:
-    """Interactively select one or more tracks for a training run."""
-    states = list_states()
+def list_bank_states(base_states: list[str]) -> list[str]:
+    """Return base states plus any harvested <Track>@cp<N> bank states for them."""
+    all_states = list_states(include_bank=True)
+    result = list(base_states)
+    for base in base_states:
+        prefix = f"{base}@cp"
+        result.extend(s for s in all_states if s.startswith(prefix))
+    return list(dict.fromkeys(result))
+
+
+def choose_states(
+    exclude: list[str] | None = None,
+    allow_empty: bool = False,
+    prompt: str | None = None,
+) -> list[str]:
+    """Interactively select one or more tracks."""
+    excluded = set(exclude or [])
+    states = [s for s in list_states() if s not in excluded]
     if not states:
+        if allow_empty:
+            return []
         raise RuntimeError(f"No {GAME_NAME} states were found in {(BASE_DIR.parent / 'data')}")
-    selected = questionary.checkbox(
-        "Choose one or more tracks for training (Space to toggle, Enter to confirm).",
-        choices=states,
-    ).ask()
+
+    message = prompt or "Choose one or more tracks for training (Space to toggle, Enter to confirm)."
+    selected = questionary.checkbox(message, choices=states).ask()
     if selected is None:
         raise KeyboardInterrupt
     selected = list(dict.fromkeys(selected))
-    if not selected:
+    if not selected and not allow_empty:
         raise ValueError("Select at least one track before training.")
     return selected
 
@@ -349,6 +369,7 @@ class ExperimentConfig:
                 entry["states"] = normalize_states(entry.get("state"))
             else:
                 entry["states"] = normalize_states(entry["states"])
+            entry["eval_states"] = normalize_states(entry.get("eval_states"))
             entry.pop("state", None)
             entry.setdefault("state_hashes", {})
             entry.setdefault("data_sha256", None)
@@ -380,6 +401,7 @@ class ExperimentConfig:
         for i, entry in enumerate(self.history):
             info = self._save_single_wrapper(entry["reward"], wrappers_dir, "reward", index=i)
             info["states"] = normalize_states(entry.get("states"))
+            info["eval_states"] = normalize_states(entry.get("eval_states"))
             info["state_hashes"] = dict(entry.get("state_hashes", {}))
             info["data_sha256"] = entry.get("data_sha256")
             info["steps"] = entry.get("steps", 0)
@@ -449,6 +471,7 @@ class ExperimentConfig:
                 reward_entry["states"] = normalize_states(reward_entry.get("state"))
             else:
                 reward_entry["states"] = normalize_states(reward_entry["states"])
+            reward_entry["eval_states"] = normalize_states(reward_entry.get("eval_states"))
             reward_entry.pop("state", None)
             reward_entry.setdefault("state_hashes", {})
             reward_entry.setdefault("data_sha256", None)
@@ -527,6 +550,12 @@ class ExperimentConfig:
             raise ValueError("The current training history entry contains no track states.")
         return states
 
+    def get_eval_states(self) -> list[str]:
+        """Return held-out evaluation tracks for the current history entry (may be empty)."""
+        if not self.history:
+            return []
+        return normalize_states(self.history[-1].get("eval_states"))
+
     def set_reward_and_state(self) -> None:
         if len(self.history) > 0:
             print()
@@ -537,6 +566,7 @@ class ExperimentConfig:
             table.add_column("Reward Wrapper", style="cyan")
             table.add_column("Parameters", style="yellow")
             table.add_column("States", style="blue")
+            table.add_column("Eval States", style="orange")
             table.add_column("Steps Trained", justify="right", style="green")
 
             for i, entry in enumerate(self.history):
@@ -552,9 +582,15 @@ class ExperimentConfig:
 
         reward = get_and_select_wrapper(rewards, gym.RewardWrapper)
         states = choose_states()
+        eval_states = choose_states(
+            exclude=states, # Can only choose states different from the training ones.
+            allow_empty=True,
+            prompt="Choose held-out tracks for generalization eval (Enter to skip)."
+        )
         self.history.append({
             "reward": reward,
             "states": states,
+            "eval_states": eval_states,
             "state_hashes": hash_state_files(states),
             "data_sha256": hash_data_directory(),
             "steps": 0,
@@ -570,6 +606,8 @@ class ExperimentConfig:
         render_mode: str | None = None,
         custom_state=None,
         state_mode: str = "random",
+        use_eval_states: bool = False,
+        use_start_bank: bool = False,
     ):
         """Build the environment with state selection and episode boundaries innermost."""
         if state_mode not in {"random", "cycle"}:
@@ -577,7 +615,17 @@ class ExperimentConfig:
 
         data_dir = (BASE_DIR.parent / "data").resolve()
         stable_retro.data.Integrations.add_custom_path(str(data_dir))
-        selected_states = [str(custom_state)] if custom_state is not None else self.get_states()
+
+        if custom_state is not None:
+            selected_states = [str(custom_state)]
+        elif use_eval_states:
+            selected_states = self.get_eval_states()
+            if not selected_states:
+                raise ValueError("No held-out eval_states configured.")
+        else:
+            selected_states = self.get_states()
+            if use_start_bank:
+                selected_states = list_bank_states(selected_states)
 
         env = stable_retro.make(
             game=GAME_NAME,
@@ -586,8 +634,6 @@ class ExperimentConfig:
             render_mode=render_mode,
         )
 
-        # State selection must be innermost so every reset chooses the next
-        # track before RaceTerminationWrapper and all training wrappers reset.
         if custom_state is None and len(selected_states) > 1:
             env = RandomStateWrapper(
                 env,
@@ -597,14 +643,10 @@ class ExperimentConfig:
             )
 
         env = self.get_termination_wrapper()(env)
-
         for wrapper in self.get_wrappers():
             env = wrapper(env)
-
         env = self.get_reward()(env)
 
-        # Apply frameskip outside the reward and termination logic so these
-        # wrappers still observe every emulator frame.
         if self.n_frameskip > 1:
             env = SkipFrame(env, skip=self.n_frameskip)
 
@@ -668,6 +710,7 @@ class ExperimentConfig:
             {
                 "reward": (r["class_path"], r.get("kwargs", {})),
                 "states": normalize_states(r.get("states", r.get("state"))),
+                "eval_states": normalize_states(r.get("eval_states")),
                 "state_hashes": dict(r.get("state_hashes", {})),
                 "data_sha256": r.get("data_sha256"),
                 "steps": r.get("steps", 0),
@@ -684,6 +727,8 @@ class ExperimentConfig:
     def build(cls) -> "ExperimentConfig":
         action = get_and_select_wrapper(actions, gym.ActionWrapper)
         obs = get_and_select_wrapper(observations, gym.ObservationWrapper)
+        term_kwargs = prompt_wrapper_kwargs(RaceTerminationWrapper)
+        termination = (DEFAULT_TERMINATION_WRAPPER[0], term_kwargs)
 
         hyperparams = questionary.select(
             "PPO hyperparameters:", choices=list(HYPERPARAM_PRESETS)
@@ -708,6 +753,7 @@ class ExperimentConfig:
         return cls(
             observation_wrapper=obs,
             action_wrapper=action,
+            termination_wrapper=termination,
             hyperparams=HYPERPARAM_PRESETS[hyperparams],
             n_framestack=n_framestack,
             n_frameskip=n_frameskip

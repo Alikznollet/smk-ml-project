@@ -12,39 +12,45 @@ def build_vectorized_env(
     render_mode=None,
     custom_state=None,
     state_mode: str = "random",
+    use_eval_states: bool = False,
+    use_start_bank: bool = False,
 ):
     """Build vectorized environments with random/cycling track selection."""
-    def make_env():
-        e = config.get_environment(
-            render_mode=render_mode,
-            custom_state=custom_state,
-            state_mode=state_mode,
-        )
-        # Monitor is required for training/eval stats, but gets in the way of manual watching
-        return e if render_mode else Monitor(e)
-        
-    # Use SubprocVecEnv for training (bypasses the 1-emulator limit).
-    # Use DummyVecEnv for manual evaluation (keeps the window in the main OS thread).
-    if render_mode:
-        vec_env = DummyVecEnv([make_env])
+    if isinstance(custom_state, (list, tuple)):
+        states_per_env = list(custom_state)
+        num_envs = len(states_per_env)
     else:
-        vec_env = SubprocVecEnv([make_env for _ in range(num_envs)])
-        
-    # Dynamic check to fix dimensions.
+        states_per_env = [custom_state] * num_envs
+
+    def make_env(state):
+        def _init():
+            e = config.get_environment(
+                render_mode=render_mode,
+                custom_state=state,
+                state_mode=state_mode,
+                use_eval_states=use_eval_states,
+                use_start_bank=use_start_bank,
+            )
+            return e if render_mode else Monitor(e)
+        return _init
+
+    if render_mode:
+        vec_env = DummyVecEnv([make_env(states_per_env[0])])
+    else:
+        vec_env = SubprocVecEnv([make_env(s) for s in states_per_env])
+
     obs_space = vec_env.observation_space
     is_image = isinstance(obs_space, gym.spaces.Box) and len(obs_space.shape) == 3
     is_dict_with_image = isinstance(obs_space, gym.spaces.Dict) and any(
         isinstance(s, gym.spaces.Box) and len(s.shape) == 3 for s in obs_space.spaces.values()
     )
 
-    # If we are working with an image model we have to transpose it.
     if is_image or is_dict_with_image:
         vec_env = VecTransposeImage(vec_env)
-        
-    # Stacks the last n frames together so the AI can perceive velocity and turn direction.
+
     if config.n_framestack > 1:
         vec_env = VecFrameStack(vec_env, n_stack=config.n_framestack)
-    
+
     return vec_env
 
 def save_model(name: str, model: PPO, config: cfg.ExperimentConfig) -> str:
