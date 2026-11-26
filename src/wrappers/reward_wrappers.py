@@ -115,9 +115,9 @@ class ProgressShapingRewardWrapper(gym.RewardWrapper):
 
     # ------------------------------------------------------------------ state
     def _reset_state(self):
-        self.start_progress = None  # in laps
-        self.prev_progress = None   # in laps
-        self.best_progress = None   # in laps
+        self.prev_progress = None   # raw progress in laps (for delta calculation)
+        self.cum_progress = 0.0     # accumulated glitch-free progress in laps
+        self.best_progress = 0.0    # highest cum_progress reached this episode
         self.prev_speed = 0.0
         self.ticks_since_progress = 0
 
@@ -160,7 +160,7 @@ class ProgressShapingRewardWrapper(gym.RewardWrapper):
 
         # First frame: lock in the starting offset, no free reward.
         if self.prev_progress is None:
-            self.start_progress = self.prev_progress = self.best_progress = progress
+            self.prev_progress = progress
             self.prev_speed = speed
             info["progress_laps"] = 0.0
             return obs, 0.0, terminated, truncated, info
@@ -172,14 +172,16 @@ class ProgressShapingRewardWrapper(gym.RewardWrapper):
             delta = 0.0
         reward = self.progress_reward * delta
         self.prev_progress = progress
+        self.cum_progress += delta
 
-        # --- Stuck detection uses best-ever progress, so wiggling can't reset it ---
-        if progress > self.best_progress + self.progress_epsilon:
-            self.best_progress = progress
+        # --- Stuck detection uses best-ever glitch-free progress ---
+        if self.cum_progress > self.best_progress + self.progress_epsilon:
+            self.best_progress = self.cum_progress
             self.ticks_since_progress = 0
-            info["progress_laps"] = float(self.best_progress - self.start_progress)
         else:
             self.ticks_since_progress += 1
+
+        info["progress_laps"] = float(self.best_progress)
 
         # --- Small constant time cost ---
         reward -= self.tick_penalty

@@ -116,7 +116,13 @@ def main():
                     if train_mode == "NEW":
                         config = cfg.ExperimentConfig.build()
                         config.set_reward_and_state()
-                        env = utils.build_vectorized_env(config=config, num_envs=num_envs)
+                        use_start_bank = questionary.confirm(
+                            "Include harvested mid-race start bank states (@cp) for training?",
+                            default=False,
+                        ).ask()
+                        env = utils.build_vectorized_env(
+                            config=config, num_envs=num_envs, use_start_bank=use_start_bank
+                        )
 
                         model_name = (questionary.text("What do you want to call the model?").ask()).strip()
 
@@ -129,7 +135,13 @@ def main():
                         model_name = utils.choose_model()
                         config = utils.load_config(model_name)
                         config.set_reward_and_state()
-                        env = utils.build_vectorized_env(config=config, num_envs=num_envs)
+                        use_start_bank = questionary.confirm(
+                            "Include harvested mid-race start bank states (@cp) for training?",
+                            default=False,
+                        ).ask()
+                        env = utils.build_vectorized_env(
+                            config=config, num_envs=num_envs, use_start_bank=use_start_bank
+                        )
                         model = utils.load_model(model_name, env, config)
 
                     elif train_mode == "IL":

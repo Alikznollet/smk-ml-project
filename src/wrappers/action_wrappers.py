@@ -41,7 +41,7 @@ class SuperMarioKartActionWrapper(gym.ActionWrapper):
         # Load the requested action set
         if action_level == "gas_only":
             self._actions = self._create_gas_only_actions()
-        if action_level == "simple":
+        elif action_level == "simple":
             self._actions = self._create_simple_actions()
         elif action_level == "simple_drift":
             self._actions = self._create_simple_drift_actions()
