@@ -231,3 +231,6 @@ videos/*
 
 # Demonstrations
 demonstrations/*
+
+# Ignore start bank states.
+*@cp*
