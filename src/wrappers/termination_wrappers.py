@@ -10,6 +10,14 @@ DEFAULT_BAD_SURFACES = (128, 130, 132, 32, 36, 38, 40)
 # Deep water (34) stays weighted so brief Koopa Beach splashes are tolerated.
 DEFAULT_WEIGHTED_BAD_SURFACES = {34: 0.05}
 
+class IgnoreStuckTruncationWrapper(gym.Wrapper):
+    """Prevents ProgressShapingRewardWrapper from truncating during visual evaluation."""
+    def step(self, action):
+        obs, reward, terminated, truncated, info = self.env.step(action)
+        if truncated and isinstance(info, dict) and info.get("termination_reason") == "stuck":
+            truncated = False
+            info.pop("TimeLimit.truncated", None)
+        return obs, reward, terminated, truncated, info
 
 class RaceTerminationWrapper(gym.Wrapper):
     """End a race on finish, game-mode exit, repeated falls/wall hits, or a frame cap.

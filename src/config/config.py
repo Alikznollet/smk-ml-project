@@ -23,7 +23,7 @@ import src.wrappers.obs_wrappers as observations
 import src.wrappers.reward_wrappers as rewards
 from src.wrappers.frameskip import SkipFrame
 from src.wrappers.state_wrappers import RandomStateWrapper
-from src.wrappers.termination_wrappers import RaceTerminationWrapper
+from src.wrappers.termination_wrappers import RaceTerminationWrapper, IgnoreStuckTruncationWrapper
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 MODELS_DIR = (BASE_DIR.parent / "models").resolve()
@@ -640,6 +640,7 @@ class ExperimentConfig:
         state_mode: str = "random",
         use_eval_states: bool = False,
         use_start_bank: bool = False,
+        free_drive: bool = False,
     ):
         """Build the environment with state selection and episode boundaries innermost."""
         if state_mode not in {"random", "cycle"}:
@@ -674,11 +675,23 @@ class ExperimentConfig:
                 mode=state_mode,
                 inttype=stable_retro.data.Integrations.CUSTOM,
             )
+        
+        term_fn = self.get_termination_wrapper()
+        if free_drive:
+            env = term_fn.func(
+                env,
+                finish_lap=5,
+                max_bad_frames=1_000_000,
+                max_frames=1_000_000,
+            )
+        else:
+            env = term_fn(env)
 
-        env = self.get_termination_wrapper()(env)
         for wrapper in self.get_wrappers():
             env = wrapper(env)
         env = self.get_reward()(env)
+        if free_drive:
+            env = IgnoreStuckTruncationWrapper(env) # Ignore being stuck when free driving.
 
         if self.n_frameskip > 1:
             env = SkipFrame(env, skip=self.n_frameskip)

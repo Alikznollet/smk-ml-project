@@ -9,7 +9,7 @@ from src.utils import utils
 
 def load_model(model_name: str, state):
     config = utils.load_config(model_name)
-    env = utils.build_vectorized_env(config, render_mode="rgb_array", custom_state=state) # Will trigger recording and live view.
+    env = utils.build_vectorized_env(config, render_mode="rgb_array", custom_state=state, free_drive=True) # Will trigger recording and live view.
     model = utils.load_model(model_name, env, config) 
 
     return config, model, env
