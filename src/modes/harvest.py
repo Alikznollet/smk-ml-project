@@ -24,6 +24,7 @@ def run_harvest() -> None:
     )
 
     for state in states:
+        print(f"[HARVEST] Starting {state}...", flush=True)
         env = utils.build_vectorized_env(config, render_mode="rgb_array", custom_state=state)
         try:
             model = utils.load_model(model_name, env, config, weights_path=weights_path)
@@ -31,10 +32,12 @@ def run_harvest() -> None:
             done = False
             seen_cps: set[int] = set()
             saved = 0
+            steps = 0
 
-            while not done:
+            while not done and steps < 6000: # Hard cap on how many steps.
                 action, _ = model.predict(obs, deterministic=True)
                 obs, _rewards, dones, infos = env.step(action)
+                steps += 1
                 done = bool(dones[0])
                 info = infos[0] if isinstance(infos[0], dict) else {}
 

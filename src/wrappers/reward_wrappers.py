@@ -110,6 +110,11 @@ class ProgressShapingRewardWrapper(gym.RewardWrapper):
             "150": 150.0,
             "200": 200.0,
         },
+        "low_speed_penalty": {
+            "0.0 (Off)": 0.0,
+            "0.02 (Standard - Recommended)": 0.02,
+            "0.04 (Strict)": 0.04,
+        },
     }
 
     def __init__(
@@ -130,6 +135,7 @@ class ProgressShapingRewardWrapper(gym.RewardWrapper):
         max_ticks_without_progress: int = 360,
         max_ticks_low_speed: int = 120,
         low_speed_threshold: float = 150.0,
+        low_speed_penalty: float = 0.02,
         progress_epsilon: float = 1e-4,      # min new best progress (laps) to reset the stuck timer
     ):
         super().__init__(env)
@@ -148,6 +154,7 @@ class ProgressShapingRewardWrapper(gym.RewardWrapper):
         self.max_ticks_without_progress = max_ticks_without_progress
         self.max_ticks_low_speed = max_ticks_low_speed
         self.low_speed_threshold = low_speed_threshold
+        self.low_speed_penalty = low_speed_penalty
         self.progress_epsilon = progress_epsilon
 
         targets = load_ai_targets(cfg.BASE_DIR.parent / "data/SuperMarioKart-Snes/rom.sfc")
@@ -270,6 +277,9 @@ class ProgressShapingRewardWrapper(gym.RewardWrapper):
                 min_wall_tiles = float(ray_vec[-self._raycaster.n_rays:].min()) * self._raycaster.max_tiles
                 if min_wall_tiles < self.hazard_prox_tiles:
                     reward -= self.hazard_prox_penalty * (1.0 - min_wall_tiles / self.hazard_prox_tiles)
+
+        if self.race_started and speed < self.low_speed_threshold:
+            reward -= self.low_speed_penalty
 
         if info.get("isTurnedAround", 0) > 0:
             reward -= self.turned_around_penalty
