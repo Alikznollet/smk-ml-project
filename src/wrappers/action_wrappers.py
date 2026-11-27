@@ -25,6 +25,7 @@ class SuperMarioKartActionWrapper(gym.ActionWrapper):
     CHOICES = {
         "action_level": [
             "gas_only",
+            "gas_coast",
             "gas_drift",
             "simple", 
             "simple_drift", 
@@ -44,6 +45,8 @@ class SuperMarioKartActionWrapper(gym.ActionWrapper):
             self._actions = self._create_gas_only_actions()
         elif action_level == "gas_drift":
             self._actions = self._create_gas_drift_actions()
+        elif action_level == "gas_coast":
+            self._actions = self._create_gas_coast_actions()
         elif action_level == "simple":
             self._actions = self._create_simple_actions()
         elif action_level == "simple_drift":
@@ -74,6 +77,16 @@ class SuperMarioKartActionWrapper(gym.ActionWrapper):
             self._create_action("B"),               # 0: Accelerate
             self._create_action("B", "LEFT"),       # 1: Accel + Left
             self._create_action("B", "RIGHT"),      # 2: Accel + Right
+        ]
+
+    def _create_gas_coast_actions(self):
+        """Constant gas + coast-steering (tightens turn radius on step 1 without brake/idle traps)."""
+        return [
+            self._create_action("B"),               # 0: Accelerate
+            self._create_action("B", "LEFT"),       # 1: Accel + Left
+            self._create_action("B", "RIGHT"),      # 2: Accel + Right
+            self._create_action("LEFT"),            # 3: Coast + Left
+            self._create_action("RIGHT"),           # 4: Coast + Right
         ]
 
     def _create_gas_drift_actions(self):
