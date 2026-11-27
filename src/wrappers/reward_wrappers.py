@@ -75,8 +75,18 @@ class ProgressShapingRewardWrapper(gym.RewardWrapper):
         },
         "max_ticks_without_progress": {
             "180 (~3 seconds - Fast Reset)": 180,
-            "300 (~5 seconds)": 300,
+            "360 (~6 seconds)": 360,
             "500 (~8.3 seconds)": 500,
+        },
+        "max_ticks_low_speed": {
+            "60 (~1 second - Fast Reset)": 60,
+            "120 (~2 seconds)": 120,
+            "180 (~3 seconds)": 180,
+        },
+        "low_speed_threshold": {
+            "100": 100.0,
+            "150": 150.0,
+            "200": 200.0,
         },
     }
 

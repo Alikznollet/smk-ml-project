@@ -286,7 +286,7 @@ HYPERPARAM_PRESETS = {
     ),
     "RAM IL Expand": dict(
         learning_rate=2e-4, target_rollout=4096, batch_size=256,
-        n_epochs=4, ent_coef=0.02, target_kl=0.04,
+        n_epochs=4, ent_coef=0.01, target_kl=0.04,
         policy_kwargs=dict(net_arch=[256, 256]),
     ),
     "RAM Fine-Tune": dict(
