@@ -68,6 +68,22 @@ class ProgressShapingRewardWrapper(gym.RewardWrapper):
             "0.015 (Standard)": 0.015,
             "0.030 (Strict)": 0.030,
         },
+        "offroad_progress_scale": {
+            "1.0 (Off - Full Progress)": 1.0,
+            "0.5 (Half Progress - Recommended)": 0.5,
+            "0.25 (Quarter Progress)": 0.25,
+        },
+        "hazard_prox_tiles": {
+            "1.0 (Tight)": 1.0,
+            "1.5 (Standard - Recommended)": 1.5,
+            "2.0 (Wide)": 2.0,
+        },
+        "hazard_prox_penalty": {
+            "0.0 (Off)": 0.0,
+            "0.01 (Light)": 0.01,
+            "0.015 (Standard - Recommended)": 0.015,
+            "0.025 (Strict)": 0.025,
+        },
         "crash_penalty": {
             "0.25 (Light)": 0.25,
             "0.5 (Standard)": 0.5,
@@ -77,6 +93,7 @@ class ProgressShapingRewardWrapper(gym.RewardWrapper):
             "0.5 (Light)": 0.5,
             "1.0 (Standard)": 1.0,
             "2.0 (Strict)": 2.0,
+            "3.0 (Harsh)": 3.0,
         },
         "max_ticks_without_progress": {
             "180 (~3 seconds - Fast Reset)": 180,
@@ -101,12 +118,15 @@ class ProgressShapingRewardWrapper(gym.RewardWrapper):
         progress_reward: float = 10.0,       # reward for one full lap of forward progress
         tick_penalty: float = 0.0005,        # tiny constant time cost (implicit speed pressure)
         wall_penalty: float = 0.02,          # per tick while touching a wall surface
-        offroad_penalty: float = 0.015,      # per tick on sand / water / void (non-road, non-wall)
+        offroad_penalty: float = 0.005,      # per tick on sand / water / void (non-road, non-wall)
+        offroad_progress_scale: float = 0.5, # scale positive progress when off-road (1.0 = off)
+        hazard_prox_tiles: float = 1.5,      # warn when within N tiles of a wall/pit/lava/deep water
+        hazard_prox_penalty: float = 0.015,  # max per-tick penalty right at the edge (0.0 = off)
         crash_penalty: float = 0.5,          # scaled by fraction of speed lost in one tick
         crash_speed_drop: float = 0.3,       # fraction of speed lost in one tick that counts as a crash
         crash_min_speed: float = 200.0,      # ignore "crashes" below this prior speed
         turned_around_penalty: float = 0.005,
-        stuck_penalty: float = 1.0,          # terminal penalty when truncated for no progress
+        stuck_penalty: float = 1.0,          # terminal penalty when truncated/killed for stuck or bad surface
         max_ticks_without_progress: int = 360,
         max_ticks_low_speed: int = 120,
         low_speed_threshold: float = 150.0,
@@ -117,6 +137,9 @@ class ProgressShapingRewardWrapper(gym.RewardWrapper):
         self.tick_penalty = tick_penalty
         self.wall_penalty = wall_penalty
         self.offroad_penalty = offroad_penalty
+        self.offroad_progress_scale = offroad_progress_scale
+        self.hazard_prox_tiles = hazard_prox_tiles
+        self.hazard_prox_penalty = hazard_prox_penalty
         self.crash_penalty = crash_penalty
         self.crash_speed_drop = crash_speed_drop
         self.crash_min_speed = crash_min_speed
@@ -130,8 +153,17 @@ class ProgressShapingRewardWrapper(gym.RewardWrapper):
         targets = load_ai_targets(cfg.BASE_DIR.parent / "data/SuperMarioKart-Snes/rom.sfc")
         self.waypoints = TrackWaypoints(targets)
 
-        self._reset_state()
+        # Locate the inner TileMapRaycaster (if present) so we can read wall/hazard distances from obs.
+        self._raycaster = None
+        curr = self.env
+        while curr is not None:
+            ext = getattr(curr, "extractor", None)
+            if ext is not None and getattr(ext, "raycaster", None) is not None:
+                self._raycaster = ext.raycaster
+                break
+            curr = getattr(curr, "env", None)
 
+        self._reset_state()
     # ------------------------------------------------------------------ state
     def _reset_state(self):
         self.prev_progress = None
@@ -187,12 +219,15 @@ class ProgressShapingRewardWrapper(gym.RewardWrapper):
             info["progress_laps"] = 0.0
             return obs, 0.0, terminated, truncated, info
 
-        # --- Progress (potential-based, symmetric) ---
+        # --- Progress (potential-based, symmetric; halve positive progress off-road) ---
         delta = progress - self.prev_progress
         # Ignore glitches / respawns / lap-counter jumps (> 3 checkpoints in one tick)
         if abs(delta) * n > 3:
             delta = 0.0
-        reward = self.progress_reward * delta
+        if delta > 0 and surface not in ROAD_SURFACES:
+            reward = self.progress_reward * delta * self.offroad_progress_scale
+        else:
+            reward = self.progress_reward * delta
         self.prev_progress = progress
         self.cum_progress += delta
 
@@ -228,6 +263,14 @@ class ProgressShapingRewardWrapper(gym.RewardWrapper):
         elif surface not in ROAD_SURFACES:
             reward -= self.offroad_penalty
 
+        # --- Cliff / wall / deep-water proximity bumper ---
+        if self._raycaster is not None and self.hazard_prox_penalty > 0 and self.hazard_prox_tiles > 0:
+            ray_vec = obs["ram"] if isinstance(obs, dict) and "ram" in obs else obs
+            if isinstance(ray_vec, np.ndarray) and ray_vec.ndim == 1 and ray_vec.size >= self._raycaster.n_rays:
+                min_wall_tiles = float(ray_vec[-self._raycaster.n_rays:].min()) * self._raycaster.max_tiles
+                if min_wall_tiles < self.hazard_prox_tiles:
+                    reward -= self.hazard_prox_penalty * (1.0 - min_wall_tiles / self.hazard_prox_tiles)
+
         if info.get("isTurnedAround", 0) > 0:
             reward -= self.turned_around_penalty
 
@@ -238,7 +281,7 @@ class ProgressShapingRewardWrapper(gym.RewardWrapper):
                 reward -= self.crash_penalty * drop
         self.prev_speed = speed
 
-        # --- Stuck truncation with terminal penalty ---
+        # --- Stuck / bad-surface terminal penalty ---
         if stuck_timeout:
             truncated = True
             info["TimeLimit.truncated"] = not terminated
