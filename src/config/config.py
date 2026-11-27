@@ -298,6 +298,11 @@ HYPERPARAM_PRESETS = {
         n_epochs=4, ent_coef=0.005, target_kl=0.02, gamma=0.99,
         policy_kwargs=dict(net_arch=[256, 256]),
     ),
+    "RAM Large": dict(
+        learning_rate=3e-4, learning_rate_end=5e-5, target_rollout=4096, batch_size=256,
+        n_epochs=6, ent_coef=0.01, target_kl=0.05, gamma=0.99,
+        policy_kwargs=dict(net_arch=[512, 256]),
+    ),
 }
 
 

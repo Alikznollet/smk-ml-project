@@ -26,6 +26,7 @@ class SuperMarioKartActionWrapper(gym.ActionWrapper):
         "action_level": [
             "gas_only",
             "gas_coast",
+            "gas_coast_hop",
             "gas_drift",
             "simple", 
             "simple_drift", 
@@ -47,6 +48,8 @@ class SuperMarioKartActionWrapper(gym.ActionWrapper):
             self._actions = self._create_gas_drift_actions()
         elif action_level == "gas_coast":
             self._actions = self._create_gas_coast_actions()
+        elif action_level == "gas_coast_hop":
+            self._actions = self._create_gas_coast_hop_actions()
         elif action_level == "simple":
             self._actions = self._create_simple_actions()
         elif action_level == "simple_drift":
@@ -88,6 +91,12 @@ class SuperMarioKartActionWrapper(gym.ActionWrapper):
             self._create_action("LEFT"),            # 3: Coast + Left
             self._create_action("RIGHT"),           # 4: Coast + Right
         ]
+
+    def _create_gas_coast_hop_actions(self):
+        """gas_coast + neutral hop (clears bridge gaps and off-road bumps on step 1)."""
+        actions = self._create_gas_coast_actions()
+        actions.append(self._create_action("B", "R"))  # 5: Accel + Hop
+        return actions
 
     def _create_gas_drift_actions(self):
         """Constant gas + directional drifting (no Do Nothing or brake traps)."""

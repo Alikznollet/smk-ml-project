@@ -274,7 +274,9 @@ class ProgressShapingRewardWrapper(gym.RewardWrapper):
         if self._raycaster is not None and self.hazard_prox_penalty > 0 and self.hazard_prox_tiles > 0:
             ray_vec = obs["ram"] if isinstance(obs, dict) and "ram" in obs else obs
             if isinstance(ray_vec, np.ndarray) and ray_vec.ndim == 1 and ray_vec.size >= self._raycaster.n_rays:
-                min_wall_tiles = float(ray_vec[-self._raycaster.n_rays:].min()) * self._raycaster.max_tiles
+                wall_rays = ray_vec[-self._raycaster.n_rays:]
+                inner = wall_rays[2:-2] if wall_rays.size >= 5 else wall_rays
+                min_wall_tiles = float(inner.min()) * self._raycaster.max_tiles
                 if min_wall_tiles < self.hazard_prox_tiles:
                     reward -= self.hazard_prox_penalty * (1.0 - min_wall_tiles / self.hazard_prox_tiles)
 
