@@ -159,6 +159,7 @@ def run_imitation_learning(num_envs: int):
             rollout.make_sample_until(min_timesteps=None, min_episodes=episodes_per_chunk),
             rng=np.random.default_rng(),
             unwrap=False,
+            exclude_infos=False,
         )
         all_trajectories.extend(trajs)
 

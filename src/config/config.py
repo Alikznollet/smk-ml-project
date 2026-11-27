@@ -703,7 +703,7 @@ class ExperimentConfig:
             env = IgnoreStuckTruncationWrapper(env) # Ignore being stuck when free driving.
 
         if self.n_frameskip > 1:
-            env = SkipFrame(env, skip=self.n_frameskip)
+            env = SkipFrame(env, skip=self.n_frameskip, record_frames=render_mode is not None)
 
         return env
 

@@ -155,11 +155,13 @@ class ProgressShapingRewardWrapper(gym.RewardWrapper):
 
         # Locate the inner TileMapRaycaster (if present) so we can read wall/hazard distances from obs.
         self._raycaster = None
-        try:
-            ext = self.env.get_wrapper_attr("extractor")
-            self._raycaster = getattr(ext, "raycaster", None)
-        except AttributeError:
-            self._raycaster = None
+        curr = self.env
+        while curr is not None:
+            ext = curr.__dict__.get("extractor")
+            if ext is not None and getattr(ext, "raycaster", None) is not None:
+                self._raycaster = ext.raycaster
+                break
+            curr = curr.__dict__.get("env")
 
         self._reset_state()
     # ------------------------------------------------------------------ state
