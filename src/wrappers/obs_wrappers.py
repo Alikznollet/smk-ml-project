@@ -440,8 +440,8 @@ class RamFeatureExtractorV2(RamFeatureExtractor):
                 else:
                     heading_rad = self.waypoints.heading_to_angle(heading)
                     ch, sh = math.cos(heading_rad), math.sin(heading_rad)
-                    v_fwd = float(np.clip((dx * ch + dy * sh) / 12.0, -1.0, 1.0))
-                    v_lat = float(np.clip((-dx * sh + dy * ch) / 12.0, -1.0, 1.0))
+                    v_fwd = float(np.clip((dx * ch + dy * sh) / 3.0, -1.0, 1.0))
+                    v_lat = float(np.clip((-dx * sh + dy * ch) / 3.0, -1.0, 1.0))
             self._prev_pos = (kx, ky)
             features += [v_fwd, v_lat]
 
@@ -455,14 +455,15 @@ class RamFeatureExtractorV2(RamFeatureExtractor):
 
         for i in range(self.n_lookahead):
             if valid:
-                tx, ty = self.waypoints.target(course, cp, ahead=i)
+                ahead = i + 1  # strictly forward waypoints (1, 2, 3, ...)
+                tx, ty = self.waypoints.target(course, cp, ahead=ahead)
                 rel = self.waypoints.relative_angle(kx, ky, heading, tx, ty)
                 dist = self._norm_dist(math.hypot(tx - kx, ty - ky))
                 features += [math.sin(rel), math.cos(rel), dist]
 
                 if self.include_curvature:
-                    px, py = self.waypoints.target(course, cp, ahead=i - 1)
-                    nx, ny = self.waypoints.target(course, cp, ahead=i + 1)
+                    px, py = self.waypoints.target(course, cp, ahead=ahead - 1)
+                    nx, ny = self.waypoints.target(course, cp, ahead=ahead + 1)
                     a1 = math.atan2(ty - py, tx - px)
                     a2 = math.atan2(ny - ty, nx - tx)
                     turn = (a2 - a1 + math.pi) % (2.0 * math.pi) - math.pi

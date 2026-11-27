@@ -118,13 +118,14 @@ def run_benchmark() -> None:
     train_set = set(train_states)
 
     if mode == "latest":
+        weights_path = utils.choose_model_weights(model_name)
         dummy_env = utils.build_vectorized_env(config, custom_state=states[0])
         try:
-            model = utils.load_model(model_name, dummy_env, config)
+            model = utils.load_model(model_name, dummy_env, config, weights_path=weights_path)
         finally:
             dummy_env.close()
         rows = _run_model_on_states(model, config, states)
-        _print_single_table(console, f"Benchmark: {model_name}", rows, train_set)
+        _print_single_table(console, f"Benchmark: {model_name} ({weights_path.name})", rows, train_set)
         return
 
     # Generalization curve across checkpoints

@@ -268,6 +268,10 @@ def hash_data_directory() -> str | None:
                 digest.update(chunk)
     return digest.hexdigest()
 
+def _linear_schedule(start: float, end: float):
+    def schedule(progress_remaining: float) -> float:
+        return end + (start - end) * progress_remaining
+    return schedule
 
 HYPERPARAM_PRESETS = {
     "Default (SB3)": {},
@@ -280,7 +284,7 @@ HYPERPARAM_PRESETS = {
         n_epochs=10, ent_coef=0.0,
     ),
     "RAM Optimized": dict(
-        learning_rate=3e-4, target_rollout=4096, batch_size=256,
+        learning_rate=3e-4, learning_rate_end=5e-5, target_rollout=4096, batch_size=256,
         n_epochs=6, ent_coef=0.01, target_kl=0.05, gamma=0.99,
         policy_kwargs=dict(net_arch=[256, 256]),
     ),
@@ -300,6 +304,10 @@ HYPERPARAM_PRESETS = {
 def resolve_hyperparams(hyperparams: dict, num_envs: int, min_n_steps: int = 128) -> dict:
     """Convert target_rollout into a per-env n_steps that divides evenly by batch_size."""
     hp = dict(hyperparams)
+    lr_end = hp.pop("learning_rate_end", None)
+    if lr_end is not None and isinstance(hp.get("learning_rate"), (int, float)):
+        hp["learning_rate"] = _linear_schedule(float(hp["learning_rate"]), float(lr_end))
+
     target_rollout = hp.pop("target_rollout", None)
     if target_rollout is None:
         return hp
@@ -598,7 +606,7 @@ class ExperimentConfig:
             table.add_column("Reward Wrapper", style="cyan")
             table.add_column("Parameters", style="yellow")
             table.add_column("States", style="blue")
-            table.add_column("Eval States", style="orange")
+            table.add_column("Eval States", style="dark_orange")
             table.add_column("Steps Trained", justify="right", style="green")
 
             for i, entry in enumerate(self.history):
@@ -607,7 +615,8 @@ class ExperimentConfig:
                 params_str = ", ".join(f"{k}={v}" for k, v in kwargs.items()) or "defaults"
 
                 states_text = ", ".join(normalize_states(entry.get("states"))) or "-"
-                table.add_row(str(i), wrapper_name, params_str, states_text, f"{entry['steps']:,}")
+                eval_states_text = ", ".join(normalize_states(entry.get("eval_states"))) or "-"
+                table.add_row(str(i), wrapper_name, params_str, states_text, eval_states_text, f"{entry['steps']:,}")
 
             console.print(table)
             print()

@@ -7,11 +7,12 @@ import sounddevice as sd
 from src.rendering.dashboard import get_dashboard
 from src.utils import utils
 
-def load_model(model_name: str, state):
+def load_model(model_name: str, state, weights_path: str | None = None):
     config = utils.load_config(model_name)
-    env = utils.build_vectorized_env(config, render_mode="rgb_array", custom_state=state, free_drive=True) # Will trigger recording and live view.
-    model = utils.load_model(model_name, env, config) 
-
+    env = utils.build_vectorized_env(
+        config, render_mode="rgb_array", custom_state=state, free_drive=True
+    )
+    model = utils.load_model(model_name, env, config, weights_path=weights_path)
     return config, model, env
 
 def get_action_lookup(env):
@@ -25,10 +26,10 @@ def get_action_lookup(env):
         curr = curr.env
     return getattr(curr, "_actions", None)
 
-def evaluate_model(model_name: str, state_name: str) -> None:
+def evaluate_model(model_name: str, state_name: str, weights_path: str | None = None) -> None:
     dashboard = None    
     try:
-        config, model, env = load_model(model_name, state_name)
+        config, model, env = load_model(model_name, state_name, weights_path=weights_path)
 
         print(f"[EVAL] Loading {model_name} for evaluation...")
         obs = env.reset()

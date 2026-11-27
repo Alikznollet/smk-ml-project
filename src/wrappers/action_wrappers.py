@@ -25,6 +25,7 @@ class SuperMarioKartActionWrapper(gym.ActionWrapper):
     CHOICES = {
         "action_level": [
             "gas_only",
+            "gas_drift",
             "simple", 
             "simple_drift", 
             "simple_hop", 
@@ -41,6 +42,8 @@ class SuperMarioKartActionWrapper(gym.ActionWrapper):
         # Load the requested action set
         if action_level == "gas_only":
             self._actions = self._create_gas_only_actions()
+        elif action_level == "gas_drift":
+            self._actions = self._create_gas_drift_actions()
         elif action_level == "simple":
             self._actions = self._create_simple_actions()
         elif action_level == "simple_drift":
@@ -71,6 +74,16 @@ class SuperMarioKartActionWrapper(gym.ActionWrapper):
             self._create_action("B"),               # 0: Accelerate
             self._create_action("B", "LEFT"),       # 1: Accel + Left
             self._create_action("B", "RIGHT"),      # 2: Accel + Right
+        ]
+
+    def _create_gas_drift_actions(self):
+        """Constant gas + directional drifting (no Do Nothing or brake traps)."""
+        return [
+            self._create_action("B"),               # 0: Accelerate
+            self._create_action("B", "LEFT"),       # 1: Accel + Left
+            self._create_action("B", "RIGHT"),      # 2: Accel + Right
+            self._create_action("B", "R", "LEFT"),  # 3: Accel + Left + Drift
+            self._create_action("B", "R", "RIGHT"), # 4: Accel + Right + Drift
         ]
 
     def _create_simple_actions(self):

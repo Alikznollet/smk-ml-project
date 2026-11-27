@@ -12,6 +12,7 @@ from src.utils import utils
 
 def run_harvest() -> None:
     model_name = utils.choose_model()
+    weights_path = utils.choose_model_weights(model_name)
     config = utils.load_config(model_name)
     states = cfg.choose_states(prompt="Select tracks to harvest mid-race starts from:")
     every_k = int(
@@ -25,7 +26,7 @@ def run_harvest() -> None:
     for state in states:
         env = utils.build_vectorized_env(config, render_mode="rgb_array", custom_state=state)
         try:
-            model = utils.load_model(model_name, env, config)
+            model = utils.load_model(model_name, env, config, weights_path=weights_path)
             obs = env.reset()
             done = False
             seen_cps: set[int] = set()

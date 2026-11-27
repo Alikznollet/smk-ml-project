@@ -186,14 +186,13 @@ def main():
                     train.train_model(model_name, model, config, env, timesteps)
                 
                 case ProcessType.EVALUATE:
-                    model_name = utils.choose_model() # Prompt the model name.
+                    model_name = utils.choose_model()
+                    weights_path = utils.choose_model_weights(model_name)
                     state_name = cfg.choose_single_state()
                     ctx = mp.get_context("spawn")
-
-                    # Run the eval in a seperate process.
                     p = ctx.Process(
                         target=evaluate.evaluate_model,
-                        args=(model_name, state_name,)
+                        args=(model_name, state_name, str(weights_path)),
                     )
                     p.start()
                     p.join()

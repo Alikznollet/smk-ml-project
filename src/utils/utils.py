@@ -4,6 +4,7 @@ from stable_baselines3.common.vec_env import SubprocVecEnv, VecTransposeImage, D
 from stable_baselines3.common.monitor import Monitor
 import gymnasium as gym
 import signal
+from pathlib import Path
 
 from src.config import config as cfg
 
@@ -83,20 +84,54 @@ def load_config(name: str) -> cfg.ExperimentConfig:
         
     return cfg.ExperimentConfig.load(config_path)
 
-def load_model(name: str, env, config: cfg.ExperimentConfig) -> PPO:
+def choose_model_weights(model_name: str) -> Path:
+    """Prompt to pick best_heldout_model.zip, best_model.zip, model.zip, or a checkpoint."""
+    model_dir = cfg.MODELS_DIR / model_name
+    candidates: list[tuple[str, Path]] = []
+
+    for label, fname in [
+        ("best_heldout_model.zip (best generalization)", "best_heldout_model.zip"),
+        ("best_model.zip (best train eval)", "best_model.zip"),
+        ("model.zip (final weights)", "model.zip"),
+    ]:
+        p = model_dir / fname
+        if p.exists():
+            candidates.append((label, p))
+
+    ckpt_dir = model_dir / "checkpoints"
+    if ckpt_dir.exists():
+        for p in sorted(ckpt_dir.glob("model_*_steps.zip")):
+            candidates.append((f"checkpoint: {p.name}", p))
+
+    if not candidates:
+        raise FileNotFoundError(f"No model weight files found in {model_dir}")
+    if len(candidates) == 1:
+        return candidates[0][1]
+
+    selected = questionary.select(
+        "Which weights file do you want to load?",
+        choices=[questionary.Choice(title=lbl, value=path) for lbl, path in candidates],
+    ).ask()
+    if selected is None:
+        raise KeyboardInterrupt
+    return selected
+
+
+def load_model(name: str, env, config: cfg.ExperimentConfig, weights_path: Path | str | None = None) -> PPO:
     """Load the AI's brain into the fully prepared environment."""
+    hp = cfg.resolve_hyperparams(config.hyperparams, env.num_envs)
+    hp.pop("policy_kwargs", None)  # Architecture already stored in the zip.
+
+    if weights_path is not None:
+        return PPO.load(weights_path, env=env, **hp)
+
     best_path = cfg.MODELS_DIR / name / "best_model.zip"
     model_path = cfg.MODELS_DIR / name / "model.zip"
-    hp = cfg.resolve_hyperparams(config.hyperparams, env.num_envs)
-    hp.pop("policy_kwargs", None) # Architecture already stored in the zip.
-
     if model_path.exists():
         return PPO.load(model_path, env=env, **hp)
-    elif best_path.exists():
+    if best_path.exists():
         return PPO.load(best_path, env=env, **hp)
-    else:
-        print(f"\n[!] ERROR: Missing model weights at {model_path}")
-        raise Exception
+    raise FileNotFoundError(f"Missing model weights at {model_path}")
 
 def policy_for(space) -> str:
     if isinstance(space, gym.spaces.Dict):

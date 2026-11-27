@@ -63,6 +63,11 @@ class ProgressShapingRewardWrapper(gym.RewardWrapper):
             "0.02 (Standard)": 0.02,
             "0.05 (Strict)": 0.05,
         },
+        "offroad_penalty": {
+            "0.005 (Light)": 0.005,
+            "0.015 (Standard)": 0.015,
+            "0.030 (Strict)": 0.030,
+        },
         "crash_penalty": {
             "0.25 (Light)": 0.25,
             "0.5 (Standard)": 0.5,
@@ -96,7 +101,7 @@ class ProgressShapingRewardWrapper(gym.RewardWrapper):
         progress_reward: float = 10.0,       # reward for one full lap of forward progress
         tick_penalty: float = 0.0005,        # tiny constant time cost (implicit speed pressure)
         wall_penalty: float = 0.02,          # per tick while touching a wall surface
-        offroad_penalty: float = 0.005,      # per tick on sand / water / void (non-road, non-wall)
+        offroad_penalty: float = 0.015,      # per tick on sand / water / void (non-road, non-wall)
         crash_penalty: float = 0.5,          # scaled by fraction of speed lost in one tick
         crash_speed_drop: float = 0.3,       # fraction of speed lost in one tick that counts as a crash
         crash_min_speed: float = 200.0,      # ignore "crashes" below this prior speed
@@ -129,10 +134,11 @@ class ProgressShapingRewardWrapper(gym.RewardWrapper):
 
     # ------------------------------------------------------------------ state
     def _reset_state(self):
-        self.prev_progress = None   # raw progress in laps (for delta calculation)
-        self.cum_progress = 0.0     # accumulated glitch-free progress in laps
-        self.best_progress = 0.0    # highest cum_progress reached this episode
+        self.prev_progress = None
+        self.cum_progress = 0.0
+        self.best_progress = 0.0
         self.prev_speed = 0.0
+        self.ticks_elapsed = 0
         self.ticks_since_progress = 0
         self.ticks_low_speed = 0
         self.race_started = False
@@ -190,7 +196,8 @@ class ProgressShapingRewardWrapper(gym.RewardWrapper):
         self.prev_progress = progress
         self.cum_progress += delta
 
-        if not self.race_started and speed > 0:
+        self.ticks_elapsed += 1
+        if not self.race_started and (speed > 0 or self.ticks_elapsed >= 240):
             self.race_started = True
 
         # --- Stuck detection: separate wedged/stopped from coarse checkpoint gaps ---
@@ -236,6 +243,8 @@ class ProgressShapingRewardWrapper(gym.RewardWrapper):
             truncated = True
             info["TimeLimit.truncated"] = not terminated
             info["termination_reason"] = info.get("termination_reason") or "stuck"
+            reward -= self.stuck_penalty
+        elif terminated and info.get("termination_reason") == "repeated_bad_surface":
             reward -= self.stuck_penalty
 
         return obs, reward, terminated, truncated, info
