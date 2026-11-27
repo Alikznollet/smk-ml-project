@@ -239,16 +239,28 @@ class TileMapRaycaster:
     MAP_SIZE = 128
     PHYSICS_LUT_ADDR = 0xB00
 
-    def __init__(self, n_rays: int = 7, fov_deg: float = 120.0, max_tiles: int = 32, step_tiles: float = 0.5):
+    def __init__(
+        self,
+        n_rays: int = 7,
+        fov_deg: float = 120.0,
+        max_tiles: int = 32,
+        step_tiles: float = 0.5,
+        ray_layout: str = "uniform",
+    ):
         self.n_rays = int(n_rays)
         self.max_tiles = float(max_tiles)
         self.step_tiles = float(step_tiles)
+        self.ray_layout = ray_layout
 
         half_fov = math.radians(fov_deg) * 0.5
-        self._ray_angles = (
-            np.linspace(-half_fov, half_fov, self.n_rays, dtype=np.float32)
-            if self.n_rays > 1 else np.array([0.0], dtype=np.float32)
-        )
+        if self.n_rays <= 1:
+            self._ray_angles = np.array([0.0], dtype=np.float32)
+        elif ray_layout == "forward_clustered":
+            u = np.linspace(-1.0, 1.0, self.n_rays, dtype=np.float32)
+            self._ray_angles = (np.sign(u) * (np.abs(u) ** 1.6) * half_fov).astype(np.float32)
+        else:
+            self._ray_angles = np.linspace(-half_fov, half_fov, self.n_rays, dtype=np.float32)
+
         self._steps = np.arange(self.step_tiles, self.max_tiles + 1e-6, self.step_tiles, dtype=np.float32)
 
         # Precompute 256-entry boolean masks for fast physics classification.
@@ -322,6 +334,7 @@ class RamFeatureExtractorV2(RamFeatureExtractor):
         n_rays: int = 7,
         ray_fov_deg: float = 120.0,
         ray_max_tiles: int = 32,
+        ray_layout: str = "uniform",
     ):
         self.waypoints = waypoints
         self.n_lookahead = n_lookahead
@@ -330,7 +343,7 @@ class RamFeatureExtractorV2(RamFeatureExtractor):
         self.include_curvature = include_curvature
         self.log_distance = log_distance
         self.include_rays = include_rays
-        self.raycaster = TileMapRaycaster(n_rays=n_rays, fov_deg=ray_fov_deg, max_tiles=ray_max_tiles) if include_rays else None
+        self.raycaster = TileMapRaycaster(n_rays=n_rays, fov_deg=ray_fov_deg, max_tiles=ray_max_tiles, ray_layout=ray_layout) if include_rays else None
 
         heading_dims = 2 if include_heading else 0
         per_wp_dims = 6 if include_curvature else 3
@@ -420,6 +433,7 @@ class NormalizedRamObservationWrapperV2(gym.ObservationWrapper):
         "n_rays": [5, 7, 9, 11],
         "ray_fov_deg": [90.0, 120.0, 150.0],
         "ray_max_tiles": [16, 32, 48],
+        "ray_layout": ["uniform", "forward_clustered"]
     }
 
     def __init__(
@@ -434,6 +448,7 @@ class NormalizedRamObservationWrapperV2(gym.ObservationWrapper):
         n_rays: int = 7,
         ray_fov_deg: float = 120.0,
         ray_max_tiles: int = 32,
+        ray_layout: str = "uniform",
         **extractor_kwargs,
     ):
         super().__init__(env)
@@ -448,6 +463,7 @@ class NormalizedRamObservationWrapperV2(gym.ObservationWrapper):
             n_rays=n_rays,
             ray_fov_deg=ray_fov_deg,
             ray_max_tiles=ray_max_tiles,
+            ray_layout=ray_layout,
             **extractor_kwargs,
         )
         self.observation_space = self.extractor.space
