@@ -301,6 +301,93 @@ HYPERPARAM_PRESETS = {
 }
 
 
+_INT_HP_KEYS = {"target_rollout", "batch_size", "n_epochs"}
+_FLOAT_HP_KEYS = {"learning_rate", "learning_rate_end", "ent_coef", "target_kl", "gamma", "clip_range", "gae_lambda"}
+_EDITABLE_HP_KEYS = (
+    "learning_rate",
+    "learning_rate_end",
+    "ent_coef",
+    "target_kl",
+    "target_rollout",
+    "batch_size",
+    "n_epochs",
+    "gamma",
+)
+
+
+def prompt_hyperparams(current_hp: dict | None = None, allow_arch_change: bool = True) -> dict:
+    """Pick a preset and/or tweak individual PPO hyperparameters interactively."""
+    hp = copy.deepcopy(current_hp or {})
+
+    if current_hp is not None:
+        action = questionary.select(
+            "How would you like to configure PPO hyperparameters?",
+            choices=[
+                questionary.Choice("Tweak individual values", value="tweak"),
+                questionary.Choice("Switch to a preset", value="preset"),
+                questionary.Choice("Keep current", value="keep"),
+            ],
+        ).ask()
+        if action is None:
+            raise KeyboardInterrupt
+        if action == "keep":
+            return hp
+    else:
+        action = "preset"
+
+    if action == "preset":
+        preset_name = questionary.select(
+            "PPO hyperparameters:", choices=list(HYPERPARAM_PRESETS)
+        ).ask()
+        if preset_name is None:
+            raise KeyboardInterrupt
+        new_hp = copy.deepcopy(HYPERPARAM_PRESETS[preset_name])
+        if not allow_arch_change and "policy_kwargs" in hp:
+            # Lock net_arch when continuing an existing model so PPO.load stays valid.
+            new_hp["policy_kwargs"] = copy.deepcopy(hp["policy_kwargs"])
+        hp = new_hp
+        if not questionary.confirm("Also tweak any individual values?", default=False).ask():
+            return hp
+
+    selected = questionary.checkbox(
+        "Select hyperparameters to change (Space to toggle, Enter to confirm):",
+        choices=[
+            questionary.Choice(f"{k} (current: {hp.get(k)})", value=k)
+            for k in _EDITABLE_HP_KEYS
+        ],
+    ).ask()
+    if selected is None:
+        raise KeyboardInterrupt
+
+    for key in selected:
+        cur = hp.get(key)
+        default_str = "" if cur is None else str(cur)
+        prompt_msg = (
+            f"  {key} (leave blank to unset):"
+            if key == "learning_rate_end"
+            else f"  {key}:"
+        )
+        raw = questionary.text(prompt_msg, default=default_str).ask()
+        if raw is None:
+            raise KeyboardInterrupt
+        raw = raw.strip()
+        if raw == "":
+            if key == "learning_rate_end":
+                hp.pop(key, None)
+            continue
+        try:
+            if key in _INT_HP_KEYS:
+                hp[key] = int(raw)
+            elif key in _FLOAT_HP_KEYS:
+                hp[key] = float(raw)
+            else:
+                hp[key] = parse_cli_value(raw, cur)
+        except ValueError:
+            print(f"[WARNING] Invalid value '{raw}' for {key}; keeping {cur}.")
+
+    return hp
+
+
 def resolve_hyperparams(hyperparams: dict, num_envs: int, min_n_steps: int = 128) -> dict:
     """Convert target_rollout into a per-env n_steps that divides evenly by batch_size."""
     hp = dict(hyperparams)
@@ -389,6 +476,9 @@ class ExperimentConfig:
 
     total_timesteps_trained: int = 0
     hyperparams: dict = field(default_factory=dict)
+
+    # Per-run training log persisted in config.json (one entry per NEW/CLONE/CONTINUE/IL leg).
+    runs: list[dict] = field(default_factory=list)
 
     # History of selected track sets, rewards, provenance hashes, and training steps.
     # Each entry: {"reward": (class_path, kwargs), "states": [str], "state_hashes": {}, "steps": int}
@@ -872,10 +962,7 @@ class ExperimentConfig:
             term_kwargs = prompt_wrapper_kwargs(RaceTerminationWrapper)
             termination = (DEFAULT_TERMINATION_WRAPPER[0], term_kwargs)
         if "hyperparams" in to_edit:
-            preset = questionary.select(
-                "PPO hyperparameters:", choices=list(HYPERPARAM_PRESETS)
-            ).ask()
-            hyperparams = copy.deepcopy(HYPERPARAM_PRESETS[preset])
+            hyperparams = prompt_hyperparams(hyperparams, allow_arch_change=True)
         if "frame" in to_edit:
             n_frameskip = int(
                 questionary.text(
@@ -918,6 +1005,89 @@ class ExperimentConfig:
                 "steps": 0,
             }],
         )
+
+    def configure_continue(self) -> None:
+        """Show active settings and let the user tweak hyperparams, reward, or tracks independently."""
+        last_entry = self.history[-1] if self.history else {}
+        reward = normalize_spec(last_entry["reward"]) if "reward" in last_entry else None
+        states = normalize_states(last_entry.get("states"))
+        eval_states = normalize_states(last_entry.get("eval_states"))
+
+        console = Console()
+        table = Table(title="Current Model Settings", show_header=True, header_style="bold cyan")
+        table.add_column("Setting", style="bold")
+        table.add_column("Value")
+        table.add_row("Total steps", f"{self.total_timesteps_trained:,}")
+        table.add_row("Hyperparams", str(self.hyperparams or "Default (SB3)"))
+        table.add_row("Reward", f"{reward[0].split('.')[-1]} {reward[1]}" if reward else "-")
+        table.add_row("Train tracks", ", ".join(states) or "-")
+        table.add_row("Held-out tracks", ", ".join(eval_states) or "-")
+        console.print(table)
+
+        to_edit = questionary.checkbox(
+            "Select any settings to change for this run (Enter with none to keep all):",
+            choices=[
+                questionary.Choice("Hyperparameters", value="hyperparams"),
+                questionary.Choice("Reward wrapper", value="reward"),
+                questionary.Choice("Train & Held-out tracks", value="tracks"),
+            ],
+        ).ask()
+        if to_edit is None:
+            raise KeyboardInterrupt
+        to_edit = set(to_edit)
+
+        if "hyperparams" in to_edit:
+            self.hyperparams = prompt_hyperparams(self.hyperparams, allow_arch_change=False)
+
+        if "reward" in to_edit or "tracks" in to_edit:
+            new_reward = (
+                get_and_select_wrapper(rewards, gym.RewardWrapper)
+                if "reward" in to_edit or reward is None
+                else (reward[0], copy.deepcopy(reward[1]))
+            )
+            if "tracks" in to_edit or not states:
+                new_states = choose_states()
+                new_eval_states = choose_states(
+                    exclude=new_states,
+                    allow_empty=True,
+                    prompt="Choose held-out tracks for generalization eval (Enter to skip).",
+                )
+            else:
+                new_states = list(states)
+                new_eval_states = list(eval_states)
+
+            self.history.append({
+                "reward": new_reward,
+                "states": new_states,
+                "eval_states": new_eval_states,
+                "state_hashes": hash_state_files(new_states + new_eval_states),
+                "data_sha256": hash_data_directory(),
+                "steps": 0,
+            })
+
+    def start_run(
+        self,
+        mode: str,
+        start_timesteps: int,
+        steps_requested: int,
+        use_start_bank: bool | None = None,
+        weights_source: str | None = None,
+    ) -> dict:
+        """Append a new per-run audit entry to self.runs and return it for completion update."""
+        entry = {
+            "run_id": len(self.runs) + 1,
+            "timestamp": datetime.now().isoformat(timespec="seconds"),
+            "mode": mode,
+            "weights_source": weights_source,
+            "use_start_bank": use_start_bank,
+            "reward_index": len(self.history) - 1 if self.history else None,
+            "start_timesteps": int(start_timesteps),
+            "steps_requested": int(steps_requested),
+            "steps_done": 0,
+            "hyperparams": copy.deepcopy(self.hyperparams),
+        }
+        self.runs.append(entry)
+        return entry
 
 
 #

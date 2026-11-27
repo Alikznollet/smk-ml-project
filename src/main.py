@@ -114,6 +114,9 @@ def main():
                     env: stable_retro.RetroEnv
                     model: PPO
 
+                    use_start_bank = None
+                    weights_source = None
+
                     if train_mode == "NEW":
                         config = cfg.ExperimentConfig.build()
                         config.set_reward_and_state()
@@ -124,13 +127,12 @@ def main():
                         env = utils.build_vectorized_env(
                             config=config, num_envs=num_envs, use_start_bank=use_start_bank
                         )
-
                         model_name = (questionary.text("What do you want to call the model?").ask()).strip()
-
                         policy_type = utils.policy_for(env.observation_space)
                         optimal_device = "cpu" if policy_type == "MlpPolicy" else "auto"
                         hp = cfg.resolve_hyperparams(config.hyperparams, num_envs)
                         model = PPO(policy=policy_type, env=env, device=optimal_device, verbose=1, **hp)
+                        weights_source = "scratch"
 
                     elif train_mode == "CLONE":
                         print("\n[SYSTEM] Select a model to copy settings from:")
@@ -145,19 +147,18 @@ def main():
                         env = utils.build_vectorized_env(
                             config=config, num_envs=num_envs, use_start_bank=use_start_bank
                         )
-
                         model_name = (questionary.text("What do you want to call the new model?").ask()).strip()
-
                         policy_type = utils.policy_for(env.observation_space)
                         optimal_device = "cpu" if policy_type == "MlpPolicy" else "auto"
                         hp = cfg.resolve_hyperparams(config.hyperparams, num_envs)
                         model = PPO(policy=policy_type, env=env, device=optimal_device, verbose=1, **hp)
+                        weights_source = f"clone:{template_name}"
 
                     elif train_mode == "CONTINUE":
                         model_name = utils.choose_model()
+                        weights_path = utils.choose_model_weights(model_name)
                         config = utils.load_config(model_name)
-                        if not questionary.confirm("Keep current reward and tracks?", default=True).ask():
-                            config.set_reward_and_state()
+                        config.configure_continue()
                         use_start_bank = questionary.confirm(
                             "Include harvested mid-race start bank states (@cp) for training?",
                             default=False,
@@ -165,25 +166,34 @@ def main():
                         env = utils.build_vectorized_env(
                             config=config, num_envs=num_envs, use_start_bank=use_start_bank
                         )
-                        model = utils.load_model(model_name, env, config)
+                        model = utils.load_model(model_name, env, config, weights_path=weights_path)
+                        weights_source = weights_path.name
 
                     elif train_mode == "IL":
                         model_name, model, config, env = pre_training.run_imitation_learning(num_envs)
+                        weights_source = "bc_pretrained.zip"
 
                     # Add a logger to the model
                     model_log_path = str(cfg.MODELS_DIR / model_name / "logs")
                     logger = configure(model_log_path, ["stdout", "tensorboard"])
                     model.set_logger(logger=logger)
 
-                    # Now get how much steps to continue training for.
                     timesteps = int(questionary.text(
                         "How many RL timesteps to train?", 
                         default="50000",
                         validate=lambda text: text.isdigit()
                     ).ask())
 
-                    # Actually train the model.
-                    train.train_model(model_name, model, config, env, timesteps)
+                    train.train_model(
+                        model_name,
+                        model,
+                        config,
+                        env,
+                        timesteps,
+                        run_mode=train_mode,
+                        use_start_bank=use_start_bank,
+                        weights_source=weights_source,
+                    )
                 
                 case ProcessType.EVALUATE:
                     model_name = utils.choose_model()
