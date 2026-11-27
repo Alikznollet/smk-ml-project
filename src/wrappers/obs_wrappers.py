@@ -223,13 +223,17 @@ class HybridImageRamWrapper(gym.ObservationWrapper):
 
 # Physics bytes from data/SuperMarioKart-Snes/Notes.txt
 ROAD_PHYSICS_BYTES = frozenset({
-    0x10, 0x12, 0x14, 0x16, 0x1A, 0x1C, 0x1E,  # pads, bumps, boxes, coins, start line
+    0x10, 0x12, 0x14, 0x16, 0x1A, 0x1C, 0x1E,              # pads, bumps, boxes, coins, start line
     0x40, 0x42, 0x44, 0x46, 0x48, 0x4A, 0x4C, 0x4E, 0x50,  # road / bridge / track variants
 })
-WALL_PHYSICS_BYTES = frozenset({
-    0x80, 0x82, 0x84,        # wall, ghost border, ice blocks
-    0x20, 0x22, 0x24, 0x26, 0x28,  # pit, deep water, lava, OOB grass, void
+SOLID_WALL_PHYSICS_BYTES = frozenset({
+    0x80, 0x82, 0x84,                                       # wall, ghost border, ice blocks
 })
+HAZARD_PHYSICS_BYTES = frozenset({
+    0x20, 0x22, 0x24, 0x26, 0x28,                           # pit, deep water, lava, OOB grass, void
+})
+WALL_PHYSICS_BYTES = SOLID_WALL_PHYSICS_BYTES | HAZARD_PHYSICS_BYTES
+JUMP_PHYSICS_BYTES = frozenset({0x10})                      # Verify exact jump-bar byte in Notes.txt
 
 
 class TileMapRaycaster:
@@ -246,11 +250,14 @@ class TileMapRaycaster:
         max_tiles: int = 32,
         step_tiles: float = 0.5,
         ray_layout: str = "uniform",
+        jump_clear_tiles: float = 6.0,
     ):
         self.n_rays = int(n_rays)
         self.max_tiles = float(max_tiles)
         self.step_tiles = float(step_tiles)
         self.ray_layout = ray_layout
+        self.jump_clear_tiles = float(jump_clear_tiles)
+        self._jump_clear_steps = max(1, int(round(self.jump_clear_tiles / self.step_tiles)))
 
         half_fov = math.radians(fov_deg) * 0.5
         if self.n_rays <= 1:
@@ -265,11 +272,15 @@ class TileMapRaycaster:
 
         # Precompute 256-entry boolean masks for fast physics classification.
         self._road_mask = np.array([i in ROAD_PHYSICS_BYTES for i in range(256)], dtype=bool)
-        self._wall_mask = np.array([i in WALL_PHYSICS_BYTES for i in range(256)], dtype=bool)
+        self._solid_wall_mask = np.array([i in SOLID_WALL_PHYSICS_BYTES for i in range(256)], dtype=bool)
+        self._hazard_mask = np.array([i in HAZARD_PHYSICS_BYTES for i in range(256)], dtype=bool)
+        self._jump_mask = np.array([i in JUMP_PHYSICS_BYTES for i in range(256)], dtype=bool)
 
         self._cached_course: int | None = None
         self._is_road_map: np.ndarray | None = None
-        self._is_wall_map: np.ndarray | None = None
+        self._is_solid_wall_map: np.ndarray | None = None
+        self._is_hazard_map: np.ndarray | None = None
+        self._is_jump_map: np.ndarray | None = None
         self._warned_ram_size = False
 
     def _update_cache(self, course: int, ram: np.ndarray) -> bool:
@@ -288,7 +299,9 @@ class TileMapRaycaster:
         phys_map = phys_lut[tile_map]
 
         self._is_road_map = self._road_mask[phys_map]
-        self._is_wall_map = self._wall_mask[phys_map]
+        self._is_solid_wall_map = self._solid_wall_mask[phys_map]
+        self._is_hazard_map = self._hazard_mask[phys_map]
+        self._is_jump_map = self._jump_mask[phys_map]
         self._cached_course = course
         return True
 
@@ -307,8 +320,28 @@ class TileMapRaycaster:
         xs_c = np.clip(xs, 0, self.MAP_SIZE - 1)
         ys_c = np.clip(ys, 0, self.MAP_SIZE - 1)
 
-        non_road_hit = oob | (~self._is_road_map[ys_c, xs_c])
-        wall_hit = oob | self._is_wall_map[ys_c, xs_c]
+        # Mark steps within `jump_clear_tiles` after crossing a jump bar as airborne.
+        jump_hit = (~oob) & self._is_jump_map[ys_c, xs_c]
+        tx0_i = int(np.clip(round(tx0), 0, self.MAP_SIZE - 1))
+        ty0_i = int(np.clip(round(ty0), 0, self.MAP_SIZE - 1))
+        if self._is_jump_map[ty0_i, tx0_i]:
+            jump_hit[:, 0] = True
+
+        cs = np.cumsum(jump_hit.astype(np.int32), axis=1)
+        k = self._jump_clear_steps
+        if k < cs.shape[1]:
+            window_count = cs.copy()
+            window_count[:, k:] -= cs[:, :-k]
+        else:
+            window_count = cs
+        airborne = window_count > 0
+
+        is_hazard = self._is_hazard_map[ys_c, xs_c]
+        is_solid_wall = self._is_solid_wall_map[ys_c, xs_c]
+        cleared_hazard = airborne & is_hazard
+
+        non_road_hit = oob | ((~self._is_road_map[ys_c, xs_c]) & (~cleared_hazard))
+        wall_hit = oob | is_solid_wall | (is_hazard & (~airborne))
 
         n_steps = self._steps.size
         non_road_idx = np.where(non_road_hit.any(axis=1), non_road_hit.argmax(axis=1), n_steps)
@@ -320,7 +353,7 @@ class TileMapRaycaster:
 
 
 class RamFeatureExtractorV2(RamFeatureExtractor):
-    """RAM + ROM waypoints V2 with optional heading drop, track curvature, log-distance, and WRAM rays."""
+    """RAM + ROM waypoints V2 with optional heading drop, velocity/slip, curvature, log-distance, and WRAM rays."""
 
     def __init__(
         self,
@@ -335,6 +368,7 @@ class RamFeatureExtractorV2(RamFeatureExtractor):
         ray_fov_deg: float = 120.0,
         ray_max_tiles: int = 32,
         ray_layout: str = "uniform",
+        include_velocity: bool = False,
     ):
         self.waypoints = waypoints
         self.n_lookahead = n_lookahead
@@ -343,18 +377,34 @@ class RamFeatureExtractorV2(RamFeatureExtractor):
         self.include_curvature = include_curvature
         self.log_distance = log_distance
         self.include_rays = include_rays
-        self.raycaster = TileMapRaycaster(n_rays=n_rays, fov_deg=ray_fov_deg, max_tiles=ray_max_tiles, ray_layout=ray_layout) if include_rays else None
+        self.include_velocity = include_velocity
+        self._prev_pos: tuple[float, float] | None = None
+
+        self.raycaster = (
+            TileMapRaycaster(
+                n_rays=n_rays,
+                fov_deg=ray_fov_deg,
+                max_tiles=ray_max_tiles,
+                ray_layout=ray_layout,
+            )
+            if include_rays
+            else None
+        )
 
         heading_dims = 2 if include_heading else 0
+        vel_dims = 2 if include_velocity else 0
         per_wp_dims = 6 if include_curvature else 3
         ray_dims = (2 * n_rays) if include_rays else 0
 
         # 4 track-agnostic surface flags: [is_road, is_offroad, is_wall, is_hazard]
         surface_dims = 4
-        self.size = len(self.SCALARS) + surface_dims + heading_dims + per_wp_dims * n_lookahead + 1 + ray_dims
+        self.size = len(self.SCALARS) + surface_dims + vel_dims + heading_dims + per_wp_dims * n_lookahead + 1 + ray_dims
         self.space = spaces.Box(low=-1.0, high=1.0, shape=(self.size,), dtype=np.float32)
         self._keys_checked = False
         self._courses_checked = set()
+
+    def reset(self):
+        self._prev_pos = None
 
     def _norm_dist(self, dist: float) -> float:
         d = min(dist, self.dist_cap)
@@ -370,18 +420,35 @@ class RamFeatureExtractorV2(RamFeatureExtractor):
 
         surface = info["surface"]
         is_road = float(surface in ROAD_PHYSICS_BYTES)
-        is_wall = float(surface in {0x80, 0x82, 0x84})
-        is_hazard = float(surface in {0x20, 0x22, 0x24, 0x26, 0x28, 0x18})
+        is_wall = float(surface in SOLID_WALL_PHYSICS_BYTES)
+        is_hazard = float(surface in (HAZARD_PHYSICS_BYTES | {0x18}))
         is_offroad = float(not (is_road or is_wall or is_hazard))
         features += [is_road, is_offroad, is_wall, is_hazard]
 
         heading = info["kart1_direction"]
+        course, cp = info["course"], info["current_checkpoint"]
+        kx, ky = info["kart1_X"] / 4.0, info["kart1_Y"] / 4.0
+
+        if self.include_velocity:
+            if self._prev_pos is None:
+                v_fwd, v_lat = 0.0, 0.0
+            else:
+                dx = kx - self._prev_pos[0]
+                dy = ky - self._prev_pos[1]
+                if math.hypot(dx, dy) > 64.0:  # ignore reset / Lakitu respawn teleports
+                    v_fwd, v_lat = 0.0, 0.0
+                else:
+                    heading_rad = self.waypoints.heading_to_angle(heading)
+                    ch, sh = math.cos(heading_rad), math.sin(heading_rad)
+                    v_fwd = float(np.clip((dx * ch + dy * sh) / 12.0, -1.0, 1.0))
+                    v_lat = float(np.clip((-dx * sh + dy * ch) / 12.0, -1.0, 1.0))
+            self._prev_pos = (kx, ky)
+            features += [v_fwd, v_lat]
+
         if self.include_heading:
             theta = heading / 256.0 * 2.0 * math.pi
             features += [math.sin(theta), math.cos(theta)]
 
-        course, cp = info["course"], info["current_checkpoint"]
-        kx, ky = info["kart1_X"] / 4.0, info["kart1_Y"] / 4.0
         valid = self.waypoints.has_course(course)
         if valid and course not in self._courses_checked:
             self._check_course(course, info)
@@ -425,15 +492,16 @@ def make_ram_extractor_v2(rom_path=None, **kwargs) -> RamFeatureExtractorV2:
 
 
 class NormalizedRamObservationWrapperV2(gym.ObservationWrapper):
-    """Normalized RAM V2 (curvature, optional heading drop, WRAM tile-map rays)"""
+    """Normalized RAM V2 (curvature, velocity/slip, optional heading drop, WRAM tile-map rays)"""
 
     CHOICES = {
-        "n_lookahead": [2, 3, 4, 5],
+        "n_lookahead": [2, 3, 4, 5, 6],
         "dist_cap": [128.0, 256.0, 512.0],
         "n_rays": [5, 7, 9, 11],
         "ray_fov_deg": [90.0, 120.0, 150.0],
         "ray_max_tiles": [16, 32, 48],
-        "ray_layout": ["uniform", "forward_clustered"]
+        "ray_layout": ["uniform", "forward_clustered"],
+        "include_velocity": [False, True],
     }
 
     def __init__(
@@ -449,6 +517,7 @@ class NormalizedRamObservationWrapperV2(gym.ObservationWrapper):
         ray_fov_deg: float = 120.0,
         ray_max_tiles: int = 32,
         ray_layout: str = "uniform",
+        include_velocity: bool = False,
         **extractor_kwargs,
     ):
         super().__init__(env)
@@ -464,9 +533,14 @@ class NormalizedRamObservationWrapperV2(gym.ObservationWrapper):
             ray_fov_deg=ray_fov_deg,
             ray_max_tiles=ray_max_tiles,
             ray_layout=ray_layout,
+            include_velocity=include_velocity,
             **extractor_kwargs,
         )
         self.observation_space = self.extractor.space
+
+    def reset(self, **kwargs):
+        self.extractor.reset()
+        return super().reset(**kwargs)
 
     def observation(self, obs):
         base = self.env.unwrapped
@@ -475,7 +549,7 @@ class NormalizedRamObservationWrapperV2(gym.ObservationWrapper):
 
 
 class HybridImageRamWrapperV2(gym.ObservationWrapper):
-    """Hybrid Image & Normalized RAM V2 (with curvature and WRAM rays)"""
+    """Hybrid Image & Normalized RAM V2 (with curvature, velocity/slip, and WRAM rays)"""
 
     CHOICES = {
         **RetroImageObservationWrapper.CHOICES,
@@ -497,6 +571,8 @@ class HybridImageRamWrapperV2(gym.ObservationWrapper):
         n_rays: int = 7,
         ray_fov_deg: float = 120.0,
         ray_max_tiles: int = 32,
+        ray_layout: str = "uniform",
+        include_velocity: bool = False,
         **extractor_kwargs,
     ):
         super().__init__(env)
@@ -512,12 +588,18 @@ class HybridImageRamWrapperV2(gym.ObservationWrapper):
             n_rays=n_rays,
             ray_fov_deg=ray_fov_deg,
             ray_max_tiles=ray_max_tiles,
+            ray_layout=ray_layout,
+            include_velocity=include_velocity,
             **extractor_kwargs,
         )
         self.observation_space = spaces.Dict({
             "image": self.preprocess.space,
             "ram": self.extractor.space,
         })
+
+    def reset(self, **kwargs):
+        self.extractor.reset()
+        return super().reset(**kwargs)
 
     def observation(self, obs):
         base = self.env.unwrapped

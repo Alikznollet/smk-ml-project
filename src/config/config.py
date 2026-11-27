@@ -281,17 +281,17 @@ HYPERPARAM_PRESETS = {
     ),
     "RAM Optimized": dict(
         learning_rate=3e-4, target_rollout=4096, batch_size=256,
-        n_epochs=6, ent_coef=0.01, target_kl=0.05, gamma=0.995,
+        n_epochs=6, ent_coef=0.01, target_kl=0.05, gamma=0.99,
         policy_kwargs=dict(net_arch=[256, 256]),
     ),
     "RAM IL Expand": dict(
         learning_rate=2e-4, target_rollout=4096, batch_size=256,
-        n_epochs=4, ent_coef=0.01, target_kl=0.04, gamma=0.995,
+        n_epochs=4, ent_coef=0.01, target_kl=0.04, gamma=0.99,
         policy_kwargs=dict(net_arch=[256, 256]),
     ),
     "RAM Fine-Tune": dict(
         learning_rate=1e-4, target_rollout=8192, batch_size=256,
-        n_epochs=4, ent_coef=0.005, target_kl=0.02, gamma=0.995,
+        n_epochs=4, ent_coef=0.005, target_kl=0.02, gamma=0.99,
         policy_kwargs=dict(net_arch=[256, 256]),
     ),
 }
