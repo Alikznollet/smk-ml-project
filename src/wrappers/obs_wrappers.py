@@ -251,12 +251,16 @@ class TileMapRaycaster:
         step_tiles: float = 0.5,
         ray_layout: str = "uniform",
         jump_clear_tiles: float = 6.0,
+        split_hazards: bool = False,
     ):
         self.n_rays = int(n_rays)
         self.max_tiles = float(max_tiles)
         self.step_tiles = float(step_tiles)
         self.ray_layout = ray_layout
         self.jump_clear_tiles = float(jump_clear_tiles)
+        self.split_hazards = bool(split_hazards)
+        self.n_channels = 4 if self.split_hazards else 2
+        self.last_danger_dists: np.ndarray | None = None
         self._jump_clear_steps = max(1, int(round(self.jump_clear_tiles / self.step_tiles)))
 
         half_fov = math.radians(fov_deg) * 0.5
@@ -306,9 +310,10 @@ class TileMapRaycaster:
         return True
 
     def cast(self, course: int, ram: np.ndarray, kx: float, ky: float, heading_rad: float) -> np.ndarray:
-        """Return 2 * n_rays floats in [0, 1]: [non_road_dists..., wall_dists...]."""
+        """Return n_channels * n_rays floats in [0, 1]."""
         if not self._update_cache(course, ram):
-            return np.zeros(2 * self.n_rays, dtype=np.float32)
+            self.last_danger_dists = None
+            return np.zeros(self.n_channels * self.n_rays, dtype=np.float32)
 
         # kart1_X/4 and kart1_Y/4 are in pixels; each tile is 8x8 pixels.
         tx0, ty0 = kx / 8.0, ky / 8.0
@@ -341,16 +346,29 @@ class TileMapRaycaster:
         cleared_hazard = airborne & is_hazard
 
         non_road_hit = oob | ((~self._is_road_map[ys_c, xs_c]) & (~cleared_hazard))
-        wall_hit = oob | is_solid_wall | (is_hazard & (~airborne))
+        solid_wall_hit = oob | is_solid_wall
+        hazard_hit = oob | (is_hazard & (~airborne))
 
         n_steps = self._steps.size
         non_road_idx = np.where(non_road_hit.any(axis=1), non_road_hit.argmax(axis=1), n_steps)
-        wall_idx = np.where(wall_hit.any(axis=1), wall_hit.argmax(axis=1), n_steps)
+        solid_wall_idx = np.where(solid_wall_hit.any(axis=1), solid_wall_hit.argmax(axis=1), n_steps)
+        hazard_idx = np.where(hazard_hit.any(axis=1), hazard_hit.argmax(axis=1), n_steps)
 
+        danger_idx = np.minimum(solid_wall_idx, hazard_idx)
         non_road_dist = (non_road_idx * self.step_tiles) / self.max_tiles
-        wall_dist = (wall_idx * self.step_tiles) / self.max_tiles
-        return np.concatenate([non_road_dist, wall_dist]).astype(np.float32)
+        danger_dist = (danger_idx * self.step_tiles) / self.max_tiles
+        self.last_danger_dists = danger_dist.astype(np.float32)
 
+        if not self.split_hazards:
+            return np.concatenate([non_road_dist, danger_dist]).astype(np.float32)
+
+        jump_idx = np.where(jump_hit.any(axis=1), jump_hit.argmax(axis=1), n_steps)
+        jump_idx = np.where(jump_idx < solid_wall_idx, jump_idx, n_steps)
+
+        solid_wall_dist = (solid_wall_idx * self.step_tiles) / self.max_tiles
+        hazard_dist = (hazard_idx * self.step_tiles) / self.max_tiles
+        jump_dist = (jump_idx * self.step_tiles) / self.max_tiles
+        return np.concatenate([non_road_dist, solid_wall_dist, hazard_dist, jump_dist]).astype(np.float32)
 
 class RamFeatureExtractorV2(RamFeatureExtractor):
     """RAM + ROM waypoints V2 with optional heading drop, velocity/slip, curvature, log-distance, and WRAM rays."""
@@ -369,6 +387,7 @@ class RamFeatureExtractorV2(RamFeatureExtractor):
         ray_max_tiles: int = 32,
         ray_layout: str = "uniform",
         include_velocity: bool = False,
+        split_hazards: bool = False,
     ):
         self.waypoints = waypoints
         self.n_lookahead = n_lookahead
@@ -386,6 +405,7 @@ class RamFeatureExtractorV2(RamFeatureExtractor):
                 fov_deg=ray_fov_deg,
                 max_tiles=ray_max_tiles,
                 ray_layout=ray_layout,
+                split_hazards=split_hazards,
             )
             if include_rays
             else None
@@ -394,7 +414,7 @@ class RamFeatureExtractorV2(RamFeatureExtractor):
         heading_dims = 2 if include_heading else 0
         vel_dims = 2 if include_velocity else 0
         per_wp_dims = 6 if include_curvature else 3
-        ray_dims = (2 * n_rays) if include_rays else 0
+        ray_dims = (self.raycaster.n_channels * n_rays) if self.raycaster is not None else 0
 
         # 4 track-agnostic surface flags: [is_road, is_offroad, is_wall, is_hazard]
         surface_dims = 4
@@ -480,7 +500,7 @@ class RamFeatureExtractorV2(RamFeatureExtractor):
                 rays = self.raycaster.cast(course, ram, kx, ky, heading_rad)
                 features.extend(rays.tolist())
             else:
-                features.extend([0.0] * (2 * self.raycaster.n_rays))
+                features.extend([0.0] * (self.raycaster.n_channels * self.raycaster.n_rays))
 
         return np.asarray(features, dtype=np.float32)
 
@@ -606,3 +626,39 @@ class HybridImageRamWrapperV2(gym.ObservationWrapper):
         base = self.env.unwrapped
         ram = base.get_ram() if self.extractor.include_rays else None
         return {"image": self.preprocess(obs), "ram": self.extractor(base.data.lookup_all(), ram=ram)}
+
+class NormalizedRamObservationWrapperV3(NormalizedRamObservationWrapperV2):
+    """Normalized RAM V3 (split solid walls, hazards/gaps, and jump-pad rays)"""
+
+    def __init__(
+        self,
+        env,
+        n_lookahead: int = 3,
+        dist_cap: float = 256.0,
+        include_heading: bool = False,
+        include_curvature: bool = True,
+        log_distance: bool = True,
+        include_rays: bool = True,
+        n_rays: int = 11,
+        ray_fov_deg: float = 120.0,
+        ray_max_tiles: int = 32,
+        ray_layout: str = "forward_clustered",
+        include_velocity: bool = False,
+        **extractor_kwargs,
+    ):
+        super().__init__(
+            env,
+            n_lookahead=n_lookahead,
+            dist_cap=dist_cap,
+            include_heading=include_heading,
+            include_curvature=include_curvature,
+            log_distance=log_distance,
+            include_rays=include_rays,
+            n_rays=n_rays,
+            ray_fov_deg=ray_fov_deg,
+            ray_max_tiles=ray_max_tiles,
+            ray_layout=ray_layout,
+            include_velocity=include_velocity,
+            split_hazards=True,
+            **extractor_kwargs,
+        )

@@ -293,9 +293,12 @@ class ProgressShapingRewardWrapper(gym.RewardWrapper):
 
         # --- Cliff / wall / deep-water proximity bumper ---
         if self._raycaster is not None and self.hazard_prox_penalty > 0 and self.hazard_prox_tiles > 0:
-            ray_vec = obs["ram"] if isinstance(obs, dict) and "ram" in obs else obs
-            if isinstance(ray_vec, np.ndarray) and ray_vec.ndim == 1 and ray_vec.size >= self._raycaster.n_rays:
-                wall_rays = ray_vec[-self._raycaster.n_rays:]
+            wall_rays = getattr(self._raycaster, "last_danger_dists", None)
+            if wall_rays is None:
+                ray_vec = obs["ram"] if isinstance(obs, dict) and "ram" in obs else obs
+                if isinstance(ray_vec, np.ndarray) and ray_vec.ndim == 1 and ray_vec.size >= self._raycaster.n_rays:
+                    wall_rays = ray_vec[-self._raycaster.n_rays:]
+            if wall_rays is not None and wall_rays.size > 0:
                 inner = wall_rays[2:-2] if wall_rays.size >= 5 else wall_rays
                 min_wall_tiles = float(inner.min()) * self._raycaster.max_tiles
                 if min_wall_tiles < self.hazard_prox_tiles:
