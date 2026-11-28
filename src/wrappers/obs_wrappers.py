@@ -250,7 +250,7 @@ class TileMapRaycaster:
         max_tiles: int = 32,
         step_tiles: float = 0.5,
         ray_layout: str = "uniform",
-        jump_clear_tiles: float = 6.0,
+        jump_clear_tiles: float = 10.0,
         split_hazards: bool = False,
     ):
         self.n_rays = int(n_rays)
@@ -345,8 +345,8 @@ class TileMapRaycaster:
         is_solid_wall = self._is_solid_wall_map[ys_c, xs_c]
         cleared_hazard = airborne & is_hazard
 
-        non_road_hit = oob | ((~self._is_road_map[ys_c, xs_c]) & (~cleared_hazard))
-        solid_wall_hit = oob | is_solid_wall
+        non_road_hit = oob | ((~self._is_road_map[ys_c, xs_c]) & (~airborne))
+        solid_wall_hit = oob | (is_solid_wall & (~airborne))
         hazard_hit = oob | (is_hazard & (~airborne))
 
         n_steps = self._steps.size

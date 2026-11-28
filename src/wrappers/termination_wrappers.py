@@ -4,11 +4,16 @@ from __future__ import annotations
 
 import gymnasium as gym
 
-# All solid walls (128=wall, 130=ghost border, 132=ice blocks) and
-# fatal hazards (32=pit, 36=lava, 38=OOB grass, 40=void/fall-off).
-DEFAULT_BAD_SURFACES = (128, 130, 132, 32, 36, 38, 40)
-# Deep water (34) stays weighted so brief Koopa Beach splashes are tolerated.
-DEFAULT_WEIGHTED_BAD_SURFACES = {34: 0.05}
+# Fatal hazards only (32=pit, 36=lava, 38=OOB grass, 40=void/fall-off).
+DEFAULT_BAD_SURFACES = (32, 34, 36, 38, 40)
+
+# Recoverable walls tolerate a brief bounce (~25 wall frames per 500-frame window = 5.0),
+# while deep water (34) stays lenient for Koopa Beach splashes.
+DEFAULT_WEIGHTED_BAD_SURFACES = {
+    128: 0.2,
+    130: 0.2,
+    132: 0.2,
+}
 
 class IgnoreStuckTruncationWrapper(gym.Wrapper):
     """Prevents ProgressShapingRewardWrapper from truncating during visual evaluation."""
