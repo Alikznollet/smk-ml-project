@@ -127,10 +127,11 @@ def load_model(name: str, env, config: cfg.ExperimentConfig, weights_path: Path 
 
     best_path = cfg.MODELS_DIR / name / "best_model.zip"
     model_path = cfg.MODELS_DIR / name / "model.zip"
+    device = "cpu" if policy_for(env.observation_space) == "MlpPolicy" else "auto"
     if model_path.exists():
-        return PPO.load(model_path, env=env, **hp)
+        return PPO.load(model_path, env=env, device=device, **hp)
     if best_path.exists():
-        return PPO.load(best_path, env=env, **hp)
+        return PPO.load(best_path, env=env, device=device, **hp)
     raise FileNotFoundError(f"Missing model weights at {model_path}")
 
 def policy_for(space) -> str:
