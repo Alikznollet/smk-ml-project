@@ -44,7 +44,11 @@ class AdaptiveTrackWeightCallback(BaseCallback):
             if track not in self._ema_progress:
                 continue
 
-            progress = float(info.get("progress_laps", 0.0))
+            if info.get("termination_reason") == "race_finished":
+                progress = self.target_laps
+            else:
+                progress = float(info.get("progress_laps", 0.0))
+
             self._ema_progress[track] = (
                 (1.0 - self.ema_alpha) * self._ema_progress[track] + self.ema_alpha * progress
             )
