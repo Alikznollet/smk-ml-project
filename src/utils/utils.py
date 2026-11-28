@@ -121,13 +121,13 @@ def load_model(name: str, env, config: cfg.ExperimentConfig, weights_path: Path 
     """Load the AI's brain into the fully prepared environment."""
     hp = cfg.resolve_hyperparams(config.hyperparams, env.num_envs)
     hp.pop("policy_kwargs", None)  # Architecture already stored in the zip.
+    device = "cpu" if policy_for(env.observation_space) == "MlpPolicy" else "auto"
 
     if weights_path is not None:
-        return PPO.load(weights_path, env=env, **hp)
+        return PPO.load(weights_path, env=env, device=device, **hp)
 
     best_path = cfg.MODELS_DIR / name / "best_model.zip"
     model_path = cfg.MODELS_DIR / name / "model.zip"
-    device = "cpu" if policy_for(env.observation_space) == "MlpPolicy" else "auto"
     if model_path.exists():
         return PPO.load(model_path, env=env, device=device, **hp)
     if best_path.exists():

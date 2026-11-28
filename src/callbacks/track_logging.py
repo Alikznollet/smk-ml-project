@@ -91,6 +91,7 @@ class HeldOutEvalCallback(BaseCallback):
         eval_freq: int,
         best_model_save_path: str | Path | None = None,
         deterministic: bool = True,
+        max_progress_laps: float | None = None,
         verbose: int = 0,
     ):
         super().__init__(verbose=verbose)
@@ -99,6 +100,7 @@ class HeldOutEvalCallback(BaseCallback):
         self.eval_freq = max(int(eval_freq), 1)
         self.best_model_save_path = Path(best_model_save_path) if best_model_save_path else None
         self.deterministic = deterministic
+        self.max_progress_laps = max_progress_laps
         self.best_mean_progress = -np.inf
 
     def _on_step(self) -> bool:
@@ -123,6 +125,9 @@ class HeldOutEvalCallback(BaseCallback):
 
             tag = _track_tag(last_info.get("track_state", "unknown"))
             progress = float(last_info.get("progress_laps", 0.0))
+            if self.max_progress_laps is not None:
+                progress = min(progress, self.max_progress_laps)
+
             all_progress.append(progress)
             all_rewards.append(ep_reward)
 

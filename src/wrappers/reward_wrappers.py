@@ -115,6 +115,11 @@ class ProgressShapingRewardWrapper(gym.RewardWrapper):
             "0.02 (Standard - Recommended)": 0.02,
             "0.04 (Strict)": 0.04,
         },
+        "hop_penalty": {
+            "0.0 (Off)": 0.0,
+            "0.005 (Light - Recommended)": 0.005,
+            "0.01 (Strict)": 0.01,
+        },
     }
 
     def __init__(
@@ -136,6 +141,7 @@ class ProgressShapingRewardWrapper(gym.RewardWrapper):
         max_ticks_low_speed: int = 120,
         low_speed_threshold: float = 150.0,
         low_speed_penalty: float = 0.02,
+        hop_penalty: float = 0.005,
         progress_epsilon: float = 1e-4,      # min new best progress (laps) to reset the stuck timer
     ):
         super().__init__(env)
@@ -155,6 +161,7 @@ class ProgressShapingRewardWrapper(gym.RewardWrapper):
         self.max_ticks_low_speed = max_ticks_low_speed
         self.low_speed_threshold = low_speed_threshold
         self.low_speed_penalty = low_speed_penalty
+        self.hop_penalty = hop_penalty
         self.progress_epsilon = progress_epsilon
 
         targets = load_ai_targets(cfg.BASE_DIR.parent / "data/SuperMarioKart-Snes/rom.sfc")
@@ -162,12 +169,20 @@ class ProgressShapingRewardWrapper(gym.RewardWrapper):
 
         # Locate the inner TileMapRaycaster (if present) so we can read wall/hazard distances from obs.
         self._raycaster = None
+        self._finish_lap = None
+        self._hop_actions: set[int] = set()
         curr = self.env
         while curr is not None:
             ext = curr.__dict__.get("extractor")
             if ext is not None and getattr(ext, "raycaster", None) is not None:
                 self._raycaster = ext.raycaster
-                break
+            if self._finish_lap is None and "finish_lap" in curr.__dict__:
+                self._finish_lap = float(curr.__dict__["finish_lap"])
+            if not self._hop_actions and "_actions" in curr.__dict__:
+                self._hop_actions = {
+                    idx for idx, arr in enumerate(curr.__dict__["_actions"])
+                    if len(arr) > 11 and arr[11] > 0
+                }
             curr = curr.__dict__.get("env")
 
         self._reset_state()
@@ -228,10 +243,11 @@ class ProgressShapingRewardWrapper(gym.RewardWrapper):
 
         # --- Progress (potential-based, symmetric; halve positive progress off-road) ---
         delta = progress - self.prev_progress
-        # Ignore glitches / respawns / lap-counter jumps (> 3 checkpoints in one tick)
         if abs(delta) * n > 3:
             delta = 0.0
-        if delta > 0 and surface not in ROAD_SURFACES:
+        if self._finish_lap is not None and self.cum_progress >= self._finish_lap + 0.1 and delta > 0:
+            reward = 0.0
+        elif delta > 0 and surface not in ROAD_SURFACES:
             reward = self.progress_reward * delta * self.offroad_progress_scale
         else:
             reward = self.progress_reward * delta
@@ -259,10 +275,15 @@ class ProgressShapingRewardWrapper(gym.RewardWrapper):
             or self.ticks_low_speed >= self.max_ticks_low_speed
         )
 
-        info["progress_laps"] = float(self.best_progress)
+        reported_progress = min(self.best_progress, self._finish_lap) if self._finish_lap is not None else self.best_progress
+        info["progress_laps"] = float(reported_progress)
 
         # --- Small constant time cost ---
         reward -= self.tick_penalty
+
+        # --- Anti bunny-hop tax (keeps R available for real gaps) ---
+        if self.hop_penalty > 0 and self._hop_actions and int(action) in self._hop_actions:
+            reward -= self.hop_penalty
 
         # --- Surface penalties ---
         if surface in WALL_SURFACES or surface in HAZARD_SURFACES or surface in SPINOUT_SURFACES:

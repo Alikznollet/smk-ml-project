@@ -83,6 +83,7 @@ def train_model(
 
     heldout_env = None
     eval_states = config.get_eval_states()
+    finish_lap = float(config.termination_wrapper[1].get("finish_lap", 5))
     if eval_states:
         heldout_env = utils.build_vectorized_env(
             config, num_envs=1, state_mode="cycle", use_eval_states=True
@@ -93,12 +94,12 @@ def train_model(
                 n_eval_episodes=len(eval_states),
                 eval_freq=eval_freq,
                 best_model_save_path=cfg.MODELS_DIR / model_name,
+                max_progress_laps=finish_lap,
             )
         )
 
     # If more than one track do adaptive weights.
     if len(config.get_states()) > 1:
-        finish_lap = float(config.termination_wrapper[1].get("finish_lap", 5))
         callbacks.append(
             AdaptiveTrackWeightCallback(states=config.get_states(), target_laps=finish_lap)
         )

@@ -30,6 +30,7 @@ def _run_model_on_states(model: PPO, config: cfg.ExperimentConfig, states: list[
         step_counts = [0] * n
         results: list[dict | None] = [None] * n
 
+        finish_lap = float(config.termination_wrapper[1].get("finish_lap", 5))
         while not all(done_flags):
             actions, _ = model.predict(obs, deterministic=True)
             obs, _rewards, dones, infos = env.step(actions)
@@ -43,7 +44,7 @@ def _run_model_on_states(model: PPO, config: cfg.ExperimentConfig, states: list[
                     reason = info.get("termination_reason") or "unknown"
                     results[i] = {
                         "state": states[i],
-                        "progress_laps": float(info.get("progress_laps", 0.0)),
+                        "progress_laps": min(float(info.get("progress_laps", 0.0)), finish_lap),
                         "finished": reason == "race_finished",
                         "frames": step_counts[i] * config.n_frameskip,
                         "reason": reason,
