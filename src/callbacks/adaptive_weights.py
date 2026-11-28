@@ -16,7 +16,7 @@ class AdaptiveTrackWeightCallback(BaseCallback):
         self,
         states: list[str],
         target_laps: float = 1.0,
-        floor: float = 0.30,
+        floor: float = 0.60,
         ema_alpha: float = 0.2,
         update_every_episodes: int = 8,
         verbose: int = 0,

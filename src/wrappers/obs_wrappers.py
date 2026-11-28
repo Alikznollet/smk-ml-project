@@ -398,6 +398,7 @@ class RamFeatureExtractorV2(RamFeatureExtractor):
         self.include_rays = include_rays
         self.include_velocity = include_velocity
         self._prev_pos: tuple[float, float] | None = None
+        self._prev_heading: float | None = None
 
         self.raycaster = (
             TileMapRaycaster(
@@ -412,7 +413,7 @@ class RamFeatureExtractorV2(RamFeatureExtractor):
         )
 
         heading_dims = 2 if include_heading else 0
-        vel_dims = 2 if include_velocity else 0
+        vel_dims = 3 if include_velocity else 0
         per_wp_dims = 6 if include_curvature else 3
         ray_dims = (self.raycaster.n_channels * n_rays) if self.raycaster is not None else 0
 
@@ -425,6 +426,7 @@ class RamFeatureExtractorV2(RamFeatureExtractor):
 
     def reset(self):
         self._prev_pos = None
+        self._prev_heading = None
 
     def _norm_dist(self, dist: float) -> float:
         d = min(dist, self.dist_cap)
@@ -450,20 +452,23 @@ class RamFeatureExtractorV2(RamFeatureExtractor):
         kx, ky = info["kart1_X"] / 4.0, info["kart1_Y"] / 4.0
 
         if self.include_velocity:
-            if self._prev_pos is None:
-                v_fwd, v_lat = 0.0, 0.0
+            if self._prev_pos is None or self._prev_heading is None:
+                v_fwd, v_lat, yaw_rate = 0.0, 0.0, 0.0
             else:
                 dx = kx - self._prev_pos[0]
                 dy = ky - self._prev_pos[1]
                 if math.hypot(dx, dy) > 64.0:  # ignore reset / Lakitu respawn teleports
-                    v_fwd, v_lat = 0.0, 0.0
+                    v_fwd, v_lat, yaw_rate = 0.0, 0.0, 0.0
                 else:
                     heading_rad = self.waypoints.heading_to_angle(heading)
                     ch, sh = math.cos(heading_rad), math.sin(heading_rad)
                     v_fwd = float(np.clip((dx * ch + dy * sh) / 3.0, -1.0, 1.0))
                     v_lat = float(np.clip((-dx * sh + dy * ch) / 3.0, -1.0, 1.0))
+                    dh = ((heading - self._prev_heading + 128) % 256) - 128
+                    yaw_rate = float(np.clip(dh / 8.0, -1.0, 1.0))
             self._prev_pos = (kx, ky)
-            features += [v_fwd, v_lat]
+            self._prev_heading = heading
+            features += [v_fwd, v_lat, yaw_rate]
 
         if self.include_heading:
             theta = heading / 256.0 * 2.0 * math.pi
@@ -519,7 +524,7 @@ class NormalizedRamObservationWrapperV2(gym.ObservationWrapper):
         "n_lookahead": [2, 3, 4, 5, 6],
         "dist_cap": [128.0, 256.0, 512.0],
         "n_rays": [5, 7, 9, 11],
-        "ray_fov_deg": [90.0, 120.0, 150.0],
+        "ray_fov_deg": [90.0, 120.0, 150.0, 180.0],
         "ray_max_tiles": [16, 32, 48],
         "ray_layout": ["uniform", "forward_clustered"],
         "include_velocity": [False, True],
