@@ -109,6 +109,7 @@ def train_model(
 
     try:
         stop_callback.install()
+        model.num_timesteps = max(model.num_timesteps, config.total_timesteps_trained) # Make sure the graphs line up.
         model.learn(
             total_timesteps=timesteps, 
             reset_num_timesteps=False, 
