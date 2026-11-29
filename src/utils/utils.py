@@ -5,6 +5,7 @@ from stable_baselines3.common.monitor import Monitor
 import gymnasium as gym
 import signal
 from pathlib import Path
+import re
 
 from src.config import config as cfg
 
@@ -141,13 +142,16 @@ def policy_for(space) -> str:
         return "CnnPolicy"
     return "MlpPolicy"
 
+def _natural_key(path: Path):
+    return [int(part) if part.isdigit() else part.lower() for part in re.split(r"(\d+)", path.name)]
+
 def get_available_models():
     """
-    Returns a list of all pre-trained models.
+    Returns a naturally sorted list of all pre-trained models.
     """
     return [
         folder.name + (" (ONGOING)" if not (folder / "model.zip").exists() else "")
-        for folder in cfg.MODELS_DIR.iterdir()
+        for folder in sorted(cfg.MODELS_DIR.iterdir(), key=_natural_key)
         if folder.is_dir()
         and ((folder / "model.zip").exists() or (folder / "best_model.zip").exists())
         and (folder / "config.json").exists()

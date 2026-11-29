@@ -109,11 +109,13 @@ class ProgressShapingRewardWrapper(gym.RewardWrapper):
             "100": 100.0,
             "150": 150.0,
             "200": 200.0,
+            "220 (v8/v9)": 220.0,
         },
         "low_speed_penalty": {
             "0.0 (Off)": 0.0,
             "0.02 (Standard - Recommended)": 0.02,
             "0.04 (Strict)": 0.04,
+            "0.06 (v8/v9)": 0.06,
         },
         "hop_penalty": {
             "0.0 (Off)": 0.0,

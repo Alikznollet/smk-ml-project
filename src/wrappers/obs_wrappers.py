@@ -286,6 +286,10 @@ class TileMapRaycaster:
         self._is_hazard_map: np.ndarray | None = None
         self._is_jump_map: np.ndarray | None = None
         self._warned_ram_size = False
+        self._airborne_ticks = 0
+
+    def reset(self) -> None:
+        self._airborne_ticks = 0
 
     def _update_cache(self, course: int, ram: np.ndarray) -> bool:
         if self._cached_course == course and self._is_road_map is not None:
@@ -326,10 +330,15 @@ class TileMapRaycaster:
         ys_c = np.clip(ys, 0, self.MAP_SIZE - 1)
 
         # Mark steps within `jump_clear_tiles` after crossing a jump bar as airborne.
+        # Note: obs_wrapper runs inside SkipFrame (60Hz), so 36 ticks ≈ 0.6s of flight.
         jump_hit = (~oob) & self._is_jump_map[ys_c, xs_c]
         tx0_i = int(np.clip(round(tx0), 0, self.MAP_SIZE - 1))
         ty0_i = int(np.clip(round(ty0), 0, self.MAP_SIZE - 1))
         if self._is_jump_map[ty0_i, tx0_i]:
+            self._airborne_ticks = 36
+        elif self._airborne_ticks > 0:
+            self._airborne_ticks -= 1
+        if self._airborne_ticks > 0:
             jump_hit[:, 0] = True
 
         cs = np.cumsum(jump_hit.astype(np.int32), axis=1)
@@ -357,6 +366,9 @@ class TileMapRaycaster:
         danger_idx = np.minimum(solid_wall_idx, hazard_idx)
         non_road_dist = (non_road_idx * self.step_tiles) / self.max_tiles
         danger_dist = (danger_idx * self.step_tiles) / self.max_tiles
+        hazard_dist = (hazard_idx * self.step_tiles) / self.max_tiles
+
+        # When split_hazards=True, only warn on fatal hazards (pits/water/lava), not solid walls.
         self.last_danger_dists = danger_dist.astype(np.float32)
 
         if not self.split_hazards:
@@ -366,7 +378,6 @@ class TileMapRaycaster:
         jump_idx = np.where(jump_idx < solid_wall_idx, jump_idx, n_steps)
 
         solid_wall_dist = (solid_wall_idx * self.step_tiles) / self.max_tiles
-        hazard_dist = (hazard_idx * self.step_tiles) / self.max_tiles
         jump_dist = (jump_idx * self.step_tiles) / self.max_tiles
         return np.concatenate([non_road_dist, solid_wall_dist, hazard_dist, jump_dist]).astype(np.float32)
 
@@ -427,6 +438,8 @@ class RamFeatureExtractorV2(RamFeatureExtractor):
     def reset(self):
         self._prev_pos = None
         self._prev_heading = None
+        if self.raycaster is not None:
+            self.raycaster.reset()
 
     def _norm_dist(self, dist: float) -> float:
         d = min(dist, self.dist_cap)
