@@ -104,7 +104,10 @@ class RaceTerminationWrapper(gym.Wrapper):
             termination_reason = termination_reason or "race_finished"
 
         surface = info.get("surface")
-        if surface in self.bad_surfaces:
+        status = info.get("kart_status", 0)
+        if status in (4, 6, 8):
+            self._bad += 1.0
+        elif surface in self.bad_surfaces and status != 2:
             self._bad += 1.0
         else:
             self._bad += float(self.weighted_bad_surfaces.get(surface, 0.0))

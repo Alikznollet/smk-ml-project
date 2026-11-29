@@ -88,6 +88,14 @@
       "address": 140,
       "type": "<i2"
     },
+    "kart1_Z": {
+      "address": 4127,
+      "type": "<u2"
+    },
+    "kart_status": {
+      "address": 4256,
+      "type": "|u1"
+    },
     "kart1_direction": {
       "address": 149,
       "type": "|u1"

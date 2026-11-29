@@ -40,7 +40,12 @@ def play_manual(num_players: int = 1):
 		render_mode="rgb_array",
 		players=num_players,
 	)
-	env = RaceTerminationWrapper(base_env)
+	env = RaceTerminationWrapper(
+		base_env,
+		finish_lap=5,
+		max_bad_frames=1_000_000,
+		max_frames=1_000_000,
+	)
 
 	obs, info = env.reset()
 	h, w, _ = obs.shape

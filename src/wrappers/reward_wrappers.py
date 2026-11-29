@@ -122,6 +122,11 @@ class ProgressShapingRewardWrapper(gym.RewardWrapper):
             "0.005 (Light - Recommended)": 0.005,
             "0.01 (Strict)": 0.01,
         },
+        "gap_clear_bonus": {
+            "0.0 (Off)": 0.0,
+            "0.5 (Standard)": 0.5,
+            "1.0 (Strong)": 1.0,
+        },
     }
 
     def __init__(
@@ -144,6 +149,7 @@ class ProgressShapingRewardWrapper(gym.RewardWrapper):
         low_speed_threshold: float = 150.0,
         low_speed_penalty: float = 0.02,
         hop_penalty: float = 0.005,
+        gap_clear_bonus: float = 0.5,
         progress_epsilon: float = 1e-4,      # min new best progress (laps) to reset the stuck timer
     ):
         super().__init__(env)
@@ -164,6 +170,7 @@ class ProgressShapingRewardWrapper(gym.RewardWrapper):
         self.low_speed_threshold = low_speed_threshold
         self.low_speed_penalty = low_speed_penalty
         self.hop_penalty = hop_penalty
+        self.gap_clear_bonus = gap_clear_bonus
         self.progress_epsilon = progress_epsilon
 
         targets = load_ai_targets(cfg.BASE_DIR.parent / "data/SuperMarioKart-Snes/rom.sfc")
@@ -198,6 +205,8 @@ class ProgressShapingRewardWrapper(gym.RewardWrapper):
         self.ticks_since_progress = 0
         self.ticks_low_speed = 0
         self.race_started = False
+        self._cleared_hazard_in_air = False
+        self._last_gap_bonus_progress = -1.0
 
     # --------------------------------------------------------------- progress
     def _progress(self, info):
@@ -235,6 +244,13 @@ class ProgressShapingRewardWrapper(gym.RewardWrapper):
         progress, n = self._progress(info)
         speed = float(info.get("kart1_speed", 0.0))
         surface = info.get("surface", 64)
+        status = info.get("kart_status", 0)
+        airborne = status == 2
+        gap_close = (
+            self._raycaster is not None
+            and getattr(self._raycaster, "last_gap_ahead", 0.0) > 0.5
+            and getattr(self._raycaster, "last_gap_dist", 1.0) * self._raycaster.max_tiles <= 3.5
+        )
 
         # First frame: lock in the starting offset, no free reward.
         if self.prev_progress is None:
@@ -249,7 +265,7 @@ class ProgressShapingRewardWrapper(gym.RewardWrapper):
             delta = 0.0
         if self._finish_lap is not None and self.cum_progress >= self._finish_lap + 0.1 and delta > 0:
             reward = 0.0
-        elif delta > 0 and surface not in ROAD_SURFACES:
+        elif delta > 0 and surface not in ROAD_SURFACES and not airborne:
             reward = self.progress_reward * delta * self.offroad_progress_scale
         else:
             reward = self.progress_reward * delta
@@ -283,18 +299,50 @@ class ProgressShapingRewardWrapper(gym.RewardWrapper):
         # --- Small constant time cost ---
         reward -= self.tick_penalty
 
-        # --- Anti bunny-hop tax (keeps R available for real gaps) ---
-        if self.hop_penalty > 0 and self._hop_actions and int(action) in self._hop_actions:
+        # --- Anti bunny-hop tax (free when lining up or hopping a jumpable gap) ---
+        if (
+            self.hop_penalty > 0
+            and self._hop_actions
+            and int(action) in self._hop_actions
+            and not gap_close
+            and not airborne
+        ):
             reward -= self.hop_penalty
 
-        # --- Surface penalties ---
-        if surface in WALL_SURFACES or surface in HAZARD_SURFACES or surface in SPINOUT_SURFACES:
+        # --- Surface penalties (don't penalize hazard/off-road while airborne) ---
+        if (
+            surface in WALL_SURFACES
+            or surface in SPINOUT_SURFACES
+            or status in (4, 6, 8)
+            or (surface in HAZARD_SURFACES and not airborne)
+        ):
             reward -= self.wall_penalty
-        elif surface not in ROAD_SURFACES:
+        elif surface not in ROAD_SURFACES and not airborne:
             reward -= self.offroad_penalty
 
-        # --- Cliff / wall / deep-water proximity bumper ---
-        if self._raycaster is not None and self.hazard_prox_penalty > 0 and self.hazard_prox_tiles > 0:
+        # --- One-time reward for cleanly jumping a hazard gap back onto road ---
+        if self.gap_clear_bonus > 0:
+            if airborne and surface in HAZARD_SURFACES:
+                self._cleared_hazard_in_air = True
+            elif not airborne:
+                if (
+                    self._cleared_hazard_in_air
+                    and surface in ROAD_SURFACES
+                    and status == 0
+                    and self.cum_progress > self._last_gap_bonus_progress + 0.02
+                ):
+                    reward += self.gap_clear_bonus
+                    self._last_gap_bonus_progress = self.cum_progress
+                self._cleared_hazard_in_air = False
+
+        # --- Cliff / wall / deep-water proximity bumper (pause at jumpable gap lip) ---
+        if (
+            self._raycaster is not None
+            and self.hazard_prox_penalty > 0
+            and self.hazard_prox_tiles > 0
+            and not gap_close
+            and not airborne
+        ):
             wall_rays = getattr(self._raycaster, "last_danger_dists", None)
             if wall_rays is None:
                 ray_vec = obs["ram"] if isinstance(obs, dict) and "ram" in obs else obs
@@ -305,7 +353,6 @@ class ProgressShapingRewardWrapper(gym.RewardWrapper):
                 min_wall_tiles = float(inner.min()) * self._raycaster.max_tiles
                 if min_wall_tiles < self.hazard_prox_tiles:
                     reward -= self.hazard_prox_penalty * (1.0 - min_wall_tiles / self.hazard_prox_tiles)
-
         if self.race_started and speed < self.low_speed_threshold:
             reward -= self.low_speed_penalty
 

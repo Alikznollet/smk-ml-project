@@ -287,9 +287,15 @@ class TileMapRaycaster:
         self._is_jump_map: np.ndarray | None = None
         self._warned_ram_size = False
         self._airborne_ticks = 0
+        self.max_gap_tiles = 4.0
+        self._max_gap_steps = max(1, int(round(self.max_gap_tiles / self.step_tiles)))
+        self.last_gap_ahead: float = 0.0
+        self.last_gap_dist: float = 1.0
 
     def reset(self) -> None:
         self._airborne_ticks = 0
+        self.last_gap_ahead = 0.0
+        self.last_gap_dist = 1.0
 
     def _update_cache(self, course: int, ram: np.ndarray) -> bool:
         if self._cached_course == course and self._is_road_map is not None:
@@ -313,10 +319,20 @@ class TileMapRaycaster:
         self._cached_course = course
         return True
 
-    def cast(self, course: int, ram: np.ndarray, kx: float, ky: float, heading_rad: float) -> np.ndarray:
+    def cast(
+        self,
+        course: int,
+        ram: np.ndarray,
+        kx: float,
+        ky: float,
+        heading_rad: float,
+        airborne_now: bool = False,
+    ) -> np.ndarray:
         """Return n_channels * n_rays floats in [0, 1]."""
         if not self._update_cache(course, ram):
             self.last_danger_dists = None
+            self.last_gap_ahead = 0.0
+            self.last_gap_dist = 1.0
             return np.zeros(self.n_channels * self.n_rays, dtype=np.float32)
 
         # kart1_X/4 and kart1_Y/4 are in pixels; each tile is 8x8 pixels.
@@ -338,7 +354,7 @@ class TileMapRaycaster:
             self._airborne_ticks = 36
         elif self._airborne_ticks > 0:
             self._airborne_ticks -= 1
-        if self._airborne_ticks > 0:
+        if self._airborne_ticks > 0 or airborne_now:
             jump_hit[:, 0] = True
 
         cs = np.cumsum(jump_hit.astype(np.int32), axis=1)
@@ -371,6 +387,24 @@ class TileMapRaycaster:
         # When split_hazards=True, only warn on fatal hazards (pits/water/lava), not solid walls.
         self.last_danger_dists = danger_dist.astype(np.float32)
 
+        # Generalist jumpable-gap detector along the center ray (hazard <= 4 tiles wide -> road).
+        mid = self.n_rays // 2
+        h_idx = int(hazard_idx[mid])
+        w_idx = int(solid_wall_idx[mid])
+        gap_ahead = 0.0
+        gap_dist = 1.0
+        if h_idx < n_steps and h_idx < w_idx:
+            scan_end = min(h_idx + self._max_gap_steps + 1, n_steps)
+            for s in range(h_idx + 1, scan_end):
+                if oob[mid, s] or is_solid_wall[mid, s]:
+                    break
+                if self._is_road_map[ys_c[mid, s], xs_c[mid, s]]:
+                    gap_ahead = 1.0
+                    gap_dist = float((h_idx * self.step_tiles) / self.max_tiles)
+                    break
+        self.last_gap_ahead = gap_ahead
+        self.last_gap_dist = gap_dist
+
         if not self.split_hazards:
             return np.concatenate([non_road_dist, danger_dist]).astype(np.float32)
 
@@ -398,6 +432,7 @@ class RamFeatureExtractorV2(RamFeatureExtractor):
         ray_max_tiles: int = 32,
         ray_layout: str = "uniform",
         include_velocity: bool = False,
+        include_gap_sensor: bool = False,
         split_hazards: bool = False,
     ):
         self.waypoints = waypoints
@@ -408,6 +443,7 @@ class RamFeatureExtractorV2(RamFeatureExtractor):
         self.log_distance = log_distance
         self.include_rays = include_rays
         self.include_velocity = include_velocity
+        self.include_gap_sensor = include_gap_sensor
         self._prev_pos: tuple[float, float] | None = None
         self._prev_heading: float | None = None
 
@@ -425,12 +461,22 @@ class RamFeatureExtractorV2(RamFeatureExtractor):
 
         heading_dims = 2 if include_heading else 0
         vel_dims = 3 if include_velocity else 0
+        gap_dims = 3 if include_gap_sensor else 0
         per_wp_dims = 6 if include_curvature else 3
         ray_dims = (self.raycaster.n_channels * n_rays) if self.raycaster is not None else 0
 
         # 4 track-agnostic surface flags: [is_road, is_offroad, is_wall, is_hazard]
         surface_dims = 4
-        self.size = len(self.SCALARS) + surface_dims + vel_dims + heading_dims + per_wp_dims * n_lookahead + 1 + ray_dims
+        self.size = (
+            len(self.SCALARS)
+            + surface_dims
+            + vel_dims
+            + heading_dims
+            + per_wp_dims * n_lookahead
+            + 1
+            + ray_dims
+            + gap_dims
+        )
         self.space = spaces.Box(low=-1.0, high=1.0, shape=(self.size,), dtype=np.float32)
         self._keys_checked = False
         self._courses_checked = set()
@@ -512,13 +558,24 @@ class RamFeatureExtractorV2(RamFeatureExtractor):
 
         features.append(1.0 if valid else 0.0)
 
+        airborne_now = info.get("kart_status", 0) == 2
+
         if self.include_rays:
             if ram is not None:
                 heading_rad = self.waypoints.heading_to_angle(heading)
-                rays = self.raycaster.cast(course, ram, kx, ky, heading_rad)
+                rays = self.raycaster.cast(
+                    course, ram, kx, ky, heading_rad, airborne_now=airborne_now
+                )
                 features.extend(rays.tolist())
             else:
                 features.extend([0.0] * (self.raycaster.n_channels * self.raycaster.n_rays))
+
+        if self.include_gap_sensor:
+            norm_z = float(np.clip(float(info.get("kart1_Z", 0)) / 1000.0, 0.0, 1.0))
+            if self.raycaster is not None:
+                features += [norm_z, self.raycaster.last_gap_ahead, self.raycaster.last_gap_dist]
+            else:
+                features += [norm_z, 0.0, 1.0]
 
         return np.asarray(features, dtype=np.float32)
 
@@ -541,6 +598,7 @@ class NormalizedRamObservationWrapperV2(gym.ObservationWrapper):
         "ray_max_tiles": [16, 32, 48],
         "ray_layout": ["uniform", "forward_clustered"],
         "include_velocity": [False, True],
+        "include_gap_sensor": [False, True],
     }
 
     def __init__(
@@ -557,6 +615,7 @@ class NormalizedRamObservationWrapperV2(gym.ObservationWrapper):
         ray_max_tiles: int = 32,
         ray_layout: str = "uniform",
         include_velocity: bool = False,
+        include_gap_sensor: bool = False,
         **extractor_kwargs,
     ):
         super().__init__(env)
@@ -573,6 +632,7 @@ class NormalizedRamObservationWrapperV2(gym.ObservationWrapper):
             ray_max_tiles=ray_max_tiles,
             ray_layout=ray_layout,
             include_velocity=include_velocity,
+            include_gap_sensor=include_gap_sensor,
             **extractor_kwargs,
         )
         self.observation_space = self.extractor.space
