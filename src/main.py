@@ -124,8 +124,12 @@ def main():
                             "Include harvested mid-race start bank states (@cp) for training?",
                             default=False,
                         ).ask()
+                        mirror_augment = questionary.confirm(
+                            "Enable random left-right mirror augmentation during training?",
+                            default=True,
+                        ).ask()
                         env = utils.build_vectorized_env(
-                            config=config, num_envs=num_envs, use_start_bank=use_start_bank
+                            config=config, num_envs=num_envs, use_start_bank=use_start_bank, augment=mirror_augment
                         )
                         model_name = (questionary.text("What do you want to call the model?").ask()).strip()
                         policy_type = utils.policy_for(env.observation_space)
@@ -144,8 +148,12 @@ def main():
                             "Include harvested mid-race start bank states (@cp) for training?",
                             default=False,
                         ).ask()
+                        mirror_augment = questionary.confirm(
+                            "Enable random left-right mirror augmentation during training?",
+                            default=True,
+                        ).ask()
                         env = utils.build_vectorized_env(
-                            config=config, num_envs=num_envs, use_start_bank=use_start_bank
+                            config=config, num_envs=num_envs, use_start_bank=use_start_bank, augment=mirror_augment
                         )
                         model_name = (questionary.text("What do you want to call the new model?").ask()).strip()
                         policy_type = utils.policy_for(env.observation_space)
@@ -163,8 +171,12 @@ def main():
                             "Include harvested mid-race start bank states (@cp) for training?",
                             default=False,
                         ).ask()
+                        mirror_augment = questionary.confirm(
+                            "Enable random left-right mirror augmentation during training?",
+                            default=True,
+                        ).ask()
                         env = utils.build_vectorized_env(
-                            config=config, num_envs=num_envs, use_start_bank=use_start_bank
+                            config=config, num_envs=num_envs, use_start_bank=use_start_bank, augment=mirror_augment
                         )
                         model = utils.load_model(model_name, env, config, weights_path=weights_path)
                         weights_source = weights_path.name

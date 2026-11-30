@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from collections import defaultdict
 from pathlib import Path
+import json
 
 import numpy as np
 from stable_baselines3.common.callbacks import BaseCallback
@@ -102,6 +103,17 @@ class HeldOutEvalCallback(BaseCallback):
         self.deterministic = deterministic
         self.max_progress_laps = max_progress_laps
         self.best_mean_progress = -np.inf
+        self._meta_path = (
+            self.best_model_save_path / "best_heldout_meta.json"
+            if self.best_model_save_path
+            else None
+        )
+        if self._meta_path is not None and self._meta_path.exists():
+            try:
+                data = json.loads(self._meta_path.read_text(encoding="utf-8"))
+                self.best_mean_progress = float(data.get("best_mean_progress", -np.inf))
+            except Exception:
+                pass
 
     def _on_step(self) -> bool:
         if self.n_calls % self.eval_freq != 0:
@@ -142,5 +154,10 @@ class HeldOutEvalCallback(BaseCallback):
         if self.best_model_save_path and mean_progress > self.best_mean_progress:
             self.best_mean_progress = mean_progress
             self.model.save(str(self.best_model_save_path / "best_heldout_model"))
+            if self._meta_path is not None:
+                self._meta_path.write_text(
+                    json.dumps({"best_mean_progress": self.best_mean_progress}, indent=2),
+                    encoding="utf-8",
+                )
 
         return True

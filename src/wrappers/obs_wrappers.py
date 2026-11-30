@@ -261,6 +261,7 @@ class TileMapRaycaster:
         self.split_hazards = bool(split_hazards)
         self.n_channels = 4 if self.split_hazards else 2
         self.last_danger_dists: np.ndarray | None = None
+        self.last_hazard_dists: np.ndarray | None = None
         self._jump_clear_steps = max(1, int(round(self.jump_clear_tiles / self.step_tiles)))
 
         half_fov = math.radians(fov_deg) * 0.5
@@ -386,6 +387,7 @@ class TileMapRaycaster:
 
         # When split_hazards=True, only warn on fatal hazards (pits/water/lava), not solid walls.
         self.last_danger_dists = danger_dist.astype(np.float32)
+        self.last_hazard_dists = hazard_dist.astype(np.float32)
 
         # Generalist jumpable-gap detector along the center ray (hazard <= 4 tiles wide -> road).
         mid = self.n_rays // 2
@@ -822,7 +824,7 @@ class TileMapMinimap:
 
 
 class RamMinimapObservationWrapper(gym.ObservationWrapper):
-    """Normalized RAM + Egocentric 2D WRAM Semantic Minimap (Dict obs for MultiInputPolicy)"""
+    """Normalized RAM (with 1D rays) + Egocentric 2D WRAM Semantic Minimap (Dict obs for MultiInputPolicy)"""
 
     CHOICES = {
         "grid_size": [16, 24, 32],
@@ -830,22 +832,26 @@ class RamMinimapObservationWrapper(gym.ObservationWrapper):
         "n_lookahead": [2, 3, 4],
         "include_velocity": [True, False],
         "include_gap_sensor": [True, False],
+        "include_rays": [True, False],
     }
 
     def __init__(
         self,
         env,
-        grid_size: int = 24,
-        tile_step: float = 1.25,
+        grid_size: int = 16,
+        tile_step: float = 1.0,
         n_lookahead: int = 3,
         dist_cap: float = 256.0,
         include_velocity: bool = True,
         include_gap_sensor: bool = True,
+        include_rays: bool = True,
+        n_rays: int = 11,
+        ray_fov_deg: float = 180.0,
+        ray_max_tiles: int = 32,
+        ray_layout: str = "forward_clustered",
         **extractor_kwargs,
     ):
         super().__init__(env)
-        # Keep include_rays=False in the 1D RAM vector so the 2D minimap does the spatial work,
-        # but attach a lightweight raycaster solely for ProgressShapingRewardWrapper's prox bumper.
         self.extractor = make_ram_extractor_v2(
             cfg.BASE_DIR.parent / "data/SuperMarioKart-Snes/rom.sfc",
             n_lookahead=n_lookahead,
@@ -853,14 +859,23 @@ class RamMinimapObservationWrapper(gym.ObservationWrapper):
             include_heading=False,
             include_curvature=True,
             log_distance=True,
-            include_rays=False,
+            include_rays=include_rays,
+            n_rays=n_rays,
+            ray_fov_deg=ray_fov_deg,
+            ray_max_tiles=ray_max_tiles,
+            ray_layout=ray_layout,
             include_velocity=include_velocity,
             include_gap_sensor=include_gap_sensor,
             **extractor_kwargs,
         )
-        self.extractor.raycaster = TileMapRaycaster(
-            n_rays=11, fov_deg=180.0, max_tiles=32, ray_layout="forward_clustered"
-        )
+        # If rays aren't in the RAM vector, still keep a raycaster for ProgressShapingRewardWrapper.
+        if not include_rays:
+            self.extractor.raycaster = TileMapRaycaster(
+                n_rays=n_rays,
+                fov_deg=ray_fov_deg,
+                max_tiles=ray_max_tiles,
+                ray_layout=ray_layout,
+            )
         self.minimap = TileMapMinimap(grid_size=grid_size, tile_step=tile_step)
         self.observation_space = spaces.Dict({
             "map": self.minimap.space,
@@ -879,11 +894,13 @@ class RamMinimapObservationWrapper(gym.ObservationWrapper):
         kx, ky = info["kart1_X"] / 4.0, info["kart1_Y"] / 4.0
         heading_rad = self.extractor.waypoints.heading_to_angle(info["kart1_direction"])
         course = info["course"]
-        airborne_now = info.get("kart_status", 0) == 2
 
-        # Update raycaster state for reward_wrappers.py (hazard_prox_penalty + gap_close).
-        self.extractor.raycaster.cast(course, ram, kx, ky, heading_rad, airborne_now=airborne_now)
+        if self.extractor.include_rays:
+            ram_vec = self.extractor(info, ram=ram)
+        else:
+            airborne_now = info.get("kart_status", 0) == 2
+            self.extractor.raycaster.cast(course, ram, kx, ky, heading_rad, airborne_now=airborne_now)
+            ram_vec = self.extractor(info, ram=None)
 
-        ram_vec = self.extractor(info, ram=None)
         grid = self.minimap.sample(course, ram, kx, ky, heading_rad)
         return {"map": grid, "ram": ram_vec}

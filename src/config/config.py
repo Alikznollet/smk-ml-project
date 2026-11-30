@@ -24,6 +24,7 @@ import src.wrappers.reward_wrappers as rewards
 from src.wrappers.frameskip import SkipFrame
 from src.wrappers.state_wrappers import RandomStateWrapper
 from src.wrappers.termination_wrappers import RaceTerminationWrapper, IgnoreStuckTruncationWrapper
+from src.wrappers.augment_wrappers import RandomMirrorWrapper
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 MODELS_DIR = (BASE_DIR.parent / "models").resolve()
@@ -305,10 +306,10 @@ HYPERPARAM_PRESETS = {
     ),
     "RAM + Minimap": dict(
         learning_rate=3e-4, learning_rate_end=5e-5, target_rollout=4096, batch_size=256,
-        n_epochs=6, ent_coef=0.01, target_kl=0.04, gamma=0.99,
+        n_epochs=6, ent_coef=0.015, target_kl=0.04, gamma=0.99,
         policy_kwargs=dict(
             features_extractor_class="src.utils.extractors.MinimapCombinedExtractor",
-            features_extractor_kwargs=dict(cnn_out_dim=64),
+            features_extractor_kwargs=dict(cnn_out_dim=32, dropout=0.15, map_noise_p=0.03),
             net_arch=[256, 256],
         ),
     ),
@@ -760,6 +761,7 @@ class ExperimentConfig:
         use_eval_states: bool = False,
         use_start_bank: bool = False,
         free_drive: bool = False,
+        augment: bool = False
     ):
         """Build the environment with state selection and episode boundaries innermost."""
         if state_mode not in {"random", "cycle"}:
@@ -814,6 +816,9 @@ class ExperimentConfig:
 
         if self.n_frameskip > 1:
             env = SkipFrame(env, skip=self.n_frameskip, record_frames=render_mode is not None)
+
+        if augment:
+            env = RandomMirrorWrapper(env, p=0.5)
 
         return env
 

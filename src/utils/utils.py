@@ -18,6 +18,7 @@ def build_vectorized_env(
     use_eval_states: bool = False,
     use_start_bank: bool = False,
     free_drive: bool = False,
+    augment: bool = False
 ):
     """Build vectorized environments with random/cycling track selection."""
     if isinstance(custom_state, (list, tuple)):
@@ -37,7 +38,8 @@ def build_vectorized_env(
                 state_mode=state_mode,
                 use_eval_states=use_eval_states,
                 use_start_bank=use_start_bank,
-                free_drive=free_drive
+                free_drive=free_drive,
+                augment=augment
             )
             return e if render_mode else Monitor(e)
         return _init

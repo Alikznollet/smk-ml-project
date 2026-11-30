@@ -342,7 +342,9 @@ class ProgressShapingRewardWrapper(gym.RewardWrapper):
             and self.hazard_prox_tiles > 0
             and not gap_close
         ):
-            wall_rays = getattr(self._raycaster, "last_danger_dists", None)
+            wall_rays = getattr(self._raycaster, "last_hazard_dists", None)
+            if wall_rays is None:
+                wall_rays = getattr(self._raycaster, "last_danger_dists", None)
             if wall_rays is None:
                 ray_vec = obs["ram"] if isinstance(obs, dict) and "ram" in obs else obs
                 if isinstance(ray_vec, np.ndarray) and ray_vec.ndim == 1 and ray_vec.size >= self._raycaster.n_rays:
