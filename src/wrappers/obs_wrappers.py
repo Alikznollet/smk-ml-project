@@ -287,7 +287,7 @@ class TileMapRaycaster:
         self._is_jump_map: np.ndarray | None = None
         self._warned_ram_size = False
         self._airborne_ticks = 0
-        self.max_gap_tiles = 4.0
+        self.max_gap_tiles = 2.5
         self._max_gap_steps = max(1, int(round(self.max_gap_tiles / self.step_tiles)))
         self.last_gap_ahead: float = 0.0
         self.last_gap_dist: float = 1.0
@@ -511,16 +511,22 @@ class RamFeatureExtractorV2(RamFeatureExtractor):
         kx, ky = info["kart1_X"] / 4.0, info["kart1_Y"] / 4.0
 
         if self.include_velocity:
-            if self._prev_pos is None or self._prev_heading is None:
+            heading_rad = self.waypoints.heading_to_angle(heading)
+            ch, sh = math.cos(heading_rad), math.sin(heading_rad)
+            if "kart1_vx" in info and "kart1_vy" in info:
+                vx = float(info["kart1_vx"]) / 1000.0
+                vy = float(info["kart1_vy"]) / 1000.0
+                v_fwd = float(np.clip(vx * ch + vy * sh, -1.0, 1.0))
+                v_lat = float(np.clip(-vx * sh + vy * ch, -1.0, 1.0))
+                yaw_rate = float(np.clip(float(info.get("kart1_slip", 0.0)) / 16500.0, -1.0, 1.0))
+            elif self._prev_pos is None or self._prev_heading is None:
                 v_fwd, v_lat, yaw_rate = 0.0, 0.0, 0.0
             else:
                 dx = kx - self._prev_pos[0]
                 dy = ky - self._prev_pos[1]
-                if math.hypot(dx, dy) > 64.0:  # ignore reset / Lakitu respawn teleports
+                if math.hypot(dx, dy) > 64.0:
                     v_fwd, v_lat, yaw_rate = 0.0, 0.0, 0.0
                 else:
-                    heading_rad = self.waypoints.heading_to_angle(heading)
-                    ch, sh = math.cos(heading_rad), math.sin(heading_rad)
                     v_fwd = float(np.clip((dx * ch + dy * sh) / 3.0, -1.0, 1.0))
                     v_lat = float(np.clip((-dx * sh + dy * ch) / 3.0, -1.0, 1.0))
                     dh = ((heading - self._prev_heading + 128) % 256) - 128
@@ -740,3 +746,144 @@ class NormalizedRamObservationWrapperV3(NormalizedRamObservationWrapperV2):
             split_hazards=True,
             **extractor_kwargs,
         )
+
+class TileMapMinimap:
+    """Heading-aligned egocentric 2D semantic patch sampled from WRAM 128x128 tile map."""
+
+    MAP_ADDR = 0x12800
+    MAP_SIZE = 128
+    PHYSICS_LUT_ADDR = 0xB00
+
+    def __init__(self, grid_size: int = 24, tile_step: float = 1.25):
+        self.grid_size = int(grid_size)
+        self.tile_step = float(tile_step)
+        self.space = spaces.Box(
+            low=0, high=255, shape=(self.grid_size, self.grid_size, 4), dtype=np.uint8
+        )
+
+        # Place kart near bottom-center (row ~80% down) so ~24 tiles ahead are visible.
+        ego_row = int(round(self.grid_size * 0.80))
+        ego_col = (self.grid_size - 1) * 0.5
+        rows = np.arange(self.grid_size, dtype=np.float32)
+        cols = np.arange(self.grid_size, dtype=np.float32)
+        rr, cc = np.meshgrid(rows, cols, indexing="ij")
+        self._fwd_grid = (ego_row - rr) * self.tile_step
+        self._right_grid = (cc - ego_col) * self.tile_step
+
+        self._road_mask = np.array([i in ROAD_PHYSICS_BYTES for i in range(256)], dtype=bool)
+        self._wall_mask = np.array([i in SOLID_WALL_PHYSICS_BYTES for i in range(256)], dtype=bool)
+        self._hazard_mask = np.array([i in HAZARD_PHYSICS_BYTES for i in range(256)], dtype=bool)
+        self._jump_mask = np.array([i in JUMP_PHYSICS_BYTES for i in range(256)], dtype=bool)
+
+        self._cached_course: int | None = None
+        self._is_road: np.ndarray | None = None
+        self._is_wall: np.ndarray | None = None
+        self._is_hazard: np.ndarray | None = None
+        self._is_jump: np.ndarray | None = None
+
+    def _update_cache(self, course: int, ram: np.ndarray) -> bool:
+        if self._cached_course == course and self._is_road is not None:
+            return True
+        if ram.size < self.MAP_ADDR + self.MAP_SIZE * self.MAP_SIZE:
+            return False
+        tile_map = ram[self.MAP_ADDR : self.MAP_ADDR + self.MAP_SIZE * self.MAP_SIZE].reshape(
+            self.MAP_SIZE, self.MAP_SIZE
+        )
+        phys_map = ram[self.PHYSICS_LUT_ADDR : self.PHYSICS_LUT_ADDR + 256][tile_map]
+        self._is_road = self._road_mask[phys_map]
+        self._is_wall = self._wall_mask[phys_map]
+        self._is_hazard = self._hazard_mask[phys_map]
+        self._is_jump = self._jump_mask[phys_map]
+        self._cached_course = course
+        return True
+
+    def sample(
+        self, course: int, ram: np.ndarray, kx: float, ky: float, heading_rad: float
+    ) -> np.ndarray:
+        if not self._update_cache(course, ram):
+            return np.zeros((self.grid_size, self.grid_size, 4), dtype=np.uint8)
+
+        tx0, ty0 = kx / 8.0, ky / 8.0
+        fx, fy = math.cos(heading_rad), math.sin(heading_rad)
+        rx, ry = -fy, fx
+
+        xs = np.rint(tx0 + self._fwd_grid * fx + self._right_grid * rx).astype(np.int32)
+        ys = np.rint(ty0 + self._fwd_grid * fy + self._right_grid * ry).astype(np.int32)
+        oob = (xs < 0) | (xs >= self.MAP_SIZE) | (ys < 0) | (ys >= self.MAP_SIZE)
+        xs_c = np.clip(xs, 0, self.MAP_SIZE - 1)
+        ys_c = np.clip(ys, 0, self.MAP_SIZE - 1)
+
+        out = np.zeros((self.grid_size, self.grid_size, 4), dtype=np.uint8)
+        out[..., 0] = np.where((~oob) & self._is_road[ys_c, xs_c], 255, 0)
+        out[..., 1] = np.where(oob | self._is_wall[ys_c, xs_c], 255, 0)
+        out[..., 2] = np.where(oob | self._is_hazard[ys_c, xs_c], 255, 0)
+        out[..., 3] = np.where((~oob) & self._is_jump[ys_c, xs_c], 255, 0)
+        return out
+
+
+class RamMinimapObservationWrapper(gym.ObservationWrapper):
+    """Normalized RAM + Egocentric 2D WRAM Semantic Minimap (Dict obs for MultiInputPolicy)"""
+
+    CHOICES = {
+        "grid_size": [16, 24, 32],
+        "tile_step": [1.0, 1.25, 1.5],
+        "n_lookahead": [2, 3, 4],
+        "include_velocity": [True, False],
+        "include_gap_sensor": [True, False],
+    }
+
+    def __init__(
+        self,
+        env,
+        grid_size: int = 24,
+        tile_step: float = 1.25,
+        n_lookahead: int = 3,
+        dist_cap: float = 256.0,
+        include_velocity: bool = True,
+        include_gap_sensor: bool = True,
+        **extractor_kwargs,
+    ):
+        super().__init__(env)
+        # Keep include_rays=False in the 1D RAM vector so the 2D minimap does the spatial work,
+        # but attach a lightweight raycaster solely for ProgressShapingRewardWrapper's prox bumper.
+        self.extractor = make_ram_extractor_v2(
+            cfg.BASE_DIR.parent / "data/SuperMarioKart-Snes/rom.sfc",
+            n_lookahead=n_lookahead,
+            dist_cap=dist_cap,
+            include_heading=False,
+            include_curvature=True,
+            log_distance=True,
+            include_rays=False,
+            include_velocity=include_velocity,
+            include_gap_sensor=include_gap_sensor,
+            **extractor_kwargs,
+        )
+        self.extractor.raycaster = TileMapRaycaster(
+            n_rays=11, fov_deg=180.0, max_tiles=32, ray_layout="forward_clustered"
+        )
+        self.minimap = TileMapMinimap(grid_size=grid_size, tile_step=tile_step)
+        self.observation_space = spaces.Dict({
+            "map": self.minimap.space,
+            "ram": self.extractor.space,
+        })
+
+    def reset(self, **kwargs):
+        self.extractor.reset()
+        return super().reset(**kwargs)
+
+    def observation(self, obs):
+        base = self.env.unwrapped
+        info = base.data.lookup_all()
+        ram = base.get_ram()
+
+        kx, ky = info["kart1_X"] / 4.0, info["kart1_Y"] / 4.0
+        heading_rad = self.extractor.waypoints.heading_to_angle(info["kart1_direction"])
+        course = info["course"]
+        airborne_now = info.get("kart_status", 0) == 2
+
+        # Update raycaster state for reward_wrappers.py (hazard_prox_penalty + gap_close).
+        self.extractor.raycaster.cast(course, ram, kx, ky, heading_rad, airborne_now=airborne_now)
+
+        ram_vec = self.extractor(info, ram=None)
+        grid = self.minimap.sample(course, ram, kx, ky, heading_rad)
+        return {"map": grid, "ram": ram_vec}

@@ -303,6 +303,15 @@ HYPERPARAM_PRESETS = {
         n_epochs=6, ent_coef=0.01, target_kl=0.05, gamma=0.99,
         policy_kwargs=dict(net_arch=[512, 256]),
     ),
+    "RAM + Minimap": dict(
+        learning_rate=3e-4, learning_rate_end=5e-5, target_rollout=4096, batch_size=256,
+        n_epochs=6, ent_coef=0.01, target_kl=0.04, gamma=0.99,
+        policy_kwargs=dict(
+            features_extractor_class="src.utils.extractors.MinimapCombinedExtractor",
+            features_extractor_kwargs=dict(cnn_out_dim=64),
+            net_arch=[256, 256],
+        ),
+    ),
 }
 
 
@@ -396,6 +405,12 @@ def prompt_hyperparams(current_hp: dict | None = None, allow_arch_change: bool =
 def resolve_hyperparams(hyperparams: dict, num_envs: int, min_n_steps: int = 128) -> dict:
     """Convert target_rollout into a per-env n_steps that divides evenly by batch_size."""
     hp = dict(hyperparams)
+    if isinstance(hp.get("policy_kwargs"), dict):
+        pk = dict(hp["policy_kwargs"])
+        if isinstance(pk.get("features_extractor_class"), str):
+            pk["features_extractor_class"] = str_to_class(pk["features_extractor_class"])
+        hp["policy_kwargs"] = pk
+
     lr_end = hp.pop("learning_rate_end", None)
     if lr_end is not None and isinstance(hp.get("learning_rate"), (int, float)):
         hp["learning_rate"] = _linear_schedule(float(hp["learning_rate"]), float(lr_end))

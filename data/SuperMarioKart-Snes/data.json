@@ -127,6 +127,22 @@
     "totalCheckpoints": {
       "address": 328,
       "type": "|u1"
+    },
+    "kart1_vx": {
+      "address": 4130,
+      "type": "<i2"
+    },
+    "kart1_vy": {
+      "address": 4132,
+      "type": "<i2"
+    },
+    "kart1_slip": {
+      "address": 4266,
+      "type": "<i2"
+    },
+    "kart1_collision": {
+      "address": 4178,
+      "type": "|u1"
     }
   }
 }
