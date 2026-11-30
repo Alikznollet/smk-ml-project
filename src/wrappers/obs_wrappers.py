@@ -354,7 +354,7 @@ class TileMapRaycaster:
             self._airborne_ticks = 36
         elif self._airborne_ticks > 0:
             self._airborne_ticks -= 1
-        if self._airborne_ticks > 0 or airborne_now:
+        if self._airborne_ticks > 0:
             jump_hit[:, 0] = True
 
         cs = np.cumsum(jump_hit.astype(np.int32), axis=1)

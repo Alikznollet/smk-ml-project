@@ -265,7 +265,7 @@ class ProgressShapingRewardWrapper(gym.RewardWrapper):
             delta = 0.0
         if self._finish_lap is not None and self.cum_progress >= self._finish_lap + 0.1 and delta > 0:
             reward = 0.0
-        elif delta > 0 and surface not in ROAD_SURFACES and not airborne:
+        elif delta > 0 and surface not in ROAD_SURFACES:
             reward = self.progress_reward * delta * self.offroad_progress_scale
         else:
             reward = self.progress_reward * delta
@@ -317,7 +317,7 @@ class ProgressShapingRewardWrapper(gym.RewardWrapper):
             or (surface in HAZARD_SURFACES and not airborne)
         ):
             reward -= self.wall_penalty
-        elif surface not in ROAD_SURFACES and not airborne:
+        elif surface not in ROAD_SURFACES:
             reward -= self.offroad_penalty
 
         # --- One-time reward for cleanly jumping a hazard gap back onto road ---
@@ -341,7 +341,6 @@ class ProgressShapingRewardWrapper(gym.RewardWrapper):
             and self.hazard_prox_penalty > 0
             and self.hazard_prox_tiles > 0
             and not gap_close
-            and not airborne
         ):
             wall_rays = getattr(self._raycaster, "last_danger_dists", None)
             if wall_rays is None:
