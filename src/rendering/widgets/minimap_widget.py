@@ -92,19 +92,19 @@ class MinimapWidget(DPGWidget):
             dpg.add_spacer(height=8)
 
     def update(self, obs: np.ndarray, action: np.ndarray, info: dict, reward: float):
+        if info.get("skip_frame_idx", 0) > 0:
+          return
+        
         # Prefer the exact BEV grid from the AI's obs wrapper if present; else sample live from WRAM
+        active_bev = info.get("bev") or self.bev
         grid = info.get("bev_grid")
         if grid is None:
             ram = info.get("ram")
             if ram is None:
                 return
-            grid = self.bev.sample(info, ram, apply_jitter=False)
-        else:
-            # Keep velocity in sync for the overlay arrow
-            if "bev_vel" in info:
-                self.bev.last_vel = info["bev_vel"]
+            grid = active_bev.sample(info, ram, apply_jitter=False)
 
-        rgb = self.bev.render_rgb(grid, out_size=self.display_size, info=info, overlays=self.overlays)
+        rgb = active_bev.render_rgb(grid, out_size=self.display_size, info=info, overlays=self.overlays)
         rgba = np.concatenate(
             [rgb.astype(np.float32) / 255.0, np.ones((self.display_size, self.display_size, 1), dtype=np.float32)],
             axis=2,

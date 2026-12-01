@@ -105,6 +105,7 @@ def evaluate_model(model_name: str, state_name: str, weights_path: str | None = 
                 if bev_obj is not None and bev_obj.last_grid is not None:
                     current_info["bev_grid"] = bev_obj.last_grid
                     current_info["bev_vel"] = bev_obj.last_vel
+                    current_info["bev"] = bev_obj
                     break
                 curr = curr.__dict__.get("env")
 
@@ -124,6 +125,7 @@ def evaluate_model(model_name: str, state_name: str, weights_path: str | None = 
 
                 # Safe texture and telemetry update
                 current_info["audio_chunk"] = audio_to_play[i]
+                current_info["skip_frame_idx"] = i
                 dashboard.update(
                     obs=frame,
                     action=snes_action,

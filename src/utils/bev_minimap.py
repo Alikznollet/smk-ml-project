@@ -167,7 +167,10 @@ class TileMapBEV:
             n_segs = max(1, len(pts) - 1)
             for i in range(n_segs):
                 intensity = int(120 + (135 * (i + 1)) / n_segs)
-                cv2.line(route_ch, pts[i], pts[i + 1], intensity, thickness=1, lineType=cv2.LINE_AA)
+                cv2.line(route_ch, pts[i], pts[i + 1], intensity, thickness=3, lineType=cv2.LINE_AA)
+
+            route_ch = cv2.GaussianBlur(route_ch, (5, 5), 0)
+            route_ch[grid[:, :, 2] > 127] = 0
             grid[:, :, 4] = route_ch
 
         # Channel 5: Projected momentum line (~0.4s ahead)

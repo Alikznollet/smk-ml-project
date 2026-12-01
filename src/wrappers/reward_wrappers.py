@@ -57,6 +57,7 @@ class ProgressShapingRewardWrapper(gym.RewardWrapper):
             "0.0 (Off)": 0.0,
             "0.0005 (Light - Default)": 0.0005,
             "0.001 (Standard)": 0.001,
+            "0.0025 (High)": 0.0025,
         },
         "wall_penalty": {
             "0.01 (Light)": 0.01,
@@ -121,6 +122,8 @@ class ProgressShapingRewardWrapper(gym.RewardWrapper):
             "0.0 (Off)": 0.0,
             "0.005 (Light - Recommended)": 0.005,
             "0.01 (Strict)": 0.01,
+            "0.025 (Strong - All Ticks)": 0.025,
+            "0.05 (Very Strong)": 0.05,
         },
         "gap_clear_bonus": {
             "0.0 (Off)": 0.0,
@@ -294,7 +297,6 @@ class ProgressShapingRewardWrapper(gym.RewardWrapper):
             and self._hop_actions
             and int(action) in self._hop_actions
             and not gap_close
-            and not airborne
         ):
             reward -= self.hop_penalty
 

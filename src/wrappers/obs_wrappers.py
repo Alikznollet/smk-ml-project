@@ -71,15 +71,20 @@ class RamFeatureExtractor:
         theta = heading / 256.0 * 2.0 * math.pi  # continuous at the 255 -> 0 wrap
         features += [math.sin(theta), math.cos(theta)]
 
-        course, cp = info["course"], info["current_checkpoint"]
+        course = info["course"]
         kx, ky = info["kart1_X"] / 4.0, info["kart1_Y"] / 4.0 # We divide by 4 because the position is stored as "sub-pixels"
         valid = self.waypoints.has_course(course)
         if valid and course not in self._courses_checked:
             self._check_course(course, info)
+        seg_idx = (
+            self.waypoints.project(course, kx, ky, self.waypoints.heading_to_angle(heading))[0]
+            if (valid and self.n_lookahead > 0)
+            else 0
+        )
 
         for i in range(self.n_lookahead):
             if valid:
-                tx, ty = self.waypoints.target(course, cp, ahead=i)
+                tx, ty = self.waypoints.target(course, seg_idx, ahead=i)
                 rel = self.waypoints.relative_angle(kx, ky, heading, tx, ty)
                 dist = min(math.hypot(tx - kx, ty - ky), self.dist_cap) / self.dist_cap
                 features += [math.sin(rel), math.cos(rel), dist]
@@ -511,8 +516,15 @@ class RamFeatureExtractorV2(RamFeatureExtractor):
 
         heading = info["kart1_direction"]
         course = info["course"]
-        seg_idx = self.waypoints.project(course, kx, ky, self.waypoints.heading_to_angle(heading))[0] if valid else 0
         kx, ky = info["kart1_X"] / 4.0, info["kart1_Y"] / 4.0
+        valid = self.waypoints.has_course(course)
+        if valid and course not in self._courses_checked:
+            self._check_course(course, info)
+        seg_idx = (
+            self.waypoints.project(course, kx, ky, self.waypoints.heading_to_angle(heading))[0]
+            if (valid and self.n_lookahead > 0)
+            else 0
+        )
 
         if self.include_velocity:
             heading_rad = self.waypoints.heading_to_angle(heading)
@@ -542,10 +554,6 @@ class RamFeatureExtractorV2(RamFeatureExtractor):
         if self.include_heading:
             theta = heading / 256.0 * 2.0 * math.pi
             features += [math.sin(theta), math.cos(theta)]
-
-        valid = self.waypoints.has_course(course)
-        if valid and course not in self._courses_checked:
-            self._check_course(course, info)
 
         for i in range(self.n_lookahead):
             if valid:
@@ -833,32 +841,39 @@ class RamBEVObservationWrapper(gym.ObservationWrapper):
 
     CHOICES = {
         "grid_size": [24, 32],
-        "tile_step": [0.6, 0.75, 1.0],
-        "jitter_tiles": [0.0, 0.4],
-        "jitter_deg": [0.0, 3.0],
+        "tile_step": [0.6, 0.75, 0.8, 1.0],
+        "kart_row_frac": [0.75, 0.85, 0.90],
+        "route_waypoints": [3, 4, 5],
+        "momentum_ticks": [12.0, 16.0, 24.0, 32.0],
+        "jitter_tiles": [0.0, 0.25, 0.4],
+        "jitter_deg": [0.0, 2.0, 3.0],
     }
 
     def __init__(
         self,
         env,
         grid_size: int = 32,
-        tile_step: float = 0.6,
+        tile_step: float = 0.75,
+        kart_row_frac: float = 0.90,
+        route_waypoints: int = 4,
+        momentum_ticks: float = 12.0,
         jitter_tiles: float = 0.4,
         jitter_deg: float = 3.0,
-        apply_jitter: bool = False,
     ):
         super().__init__(env)
         rom_path = cfg.BASE_DIR.parent / "data/SuperMarioKart-Snes/rom.sfc"
-        self.apply_jitter = bool(apply_jitter)
+        self.apply_jitter = False
 
         self.bev = TileMapBEV(
             rom_path=rom_path,
             grid_size=grid_size,
             tile_step=tile_step,
+            kart_row_frac=kart_row_frac,
+            route_waypoints=route_waypoints,
+            momentum_ticks=momentum_ticks,
             jitter_tiles=jitter_tiles,
             jitter_deg=jitter_deg,
         )
-        # Compact 15-dim kart physics vector (no 1D rays, no redundant waypoint list)
         self.extractor = make_ram_extractor_v2(
             rom_path,
             n_lookahead=0,
@@ -868,7 +883,6 @@ class RamBEVObservationWrapper(gym.ObservationWrapper):
             include_velocity=True,
             include_gap_sensor=True,
         )
-        # Hidden raycaster solely for ProgressShapingRewardWrapper (hazard-only bumper + gap_close)
         self.extractor.raycaster = TileMapRaycaster(
             n_rays=11, fov_deg=180.0, max_tiles=32, ray_layout="forward_clustered"
         )
