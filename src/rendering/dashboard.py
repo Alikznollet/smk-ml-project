@@ -10,6 +10,7 @@ from src.rendering.widgets.reward_plot_widget import RewardPlotWidget
 from src.rendering.widgets.action_probability_widget import ActionProbabilityWidget
 from src.rendering.widgets.ram_state_widget import RamStateWidget
 from src.rendering.dpg_widget import Dock, DPGWidget
+from src.rendering.widgets.minimap_widget import MinimapWidget
 
 class TelemetryDashboard:
 	def __init__(self, title: str = "PPO Telemetry Station"):
@@ -67,6 +68,7 @@ def get_dashboard(height: int, width: int) -> TelemetryDashboard:
 	dashboard.register_widget(Dock.GAME, GameScreenWidget(frame_height=height, frame_width=width, scale=2))
 
 	dashboard.register_widget(Dock.TELEMETRY, RecorderWidget(frame_height=height, frame_width=width))
+	dashboard.register_widget(Dock.TELEMETRY, MinimapWidget(display_size=256))
 	dashboard.register_widget(Dock.TELEMETRY, ControllerStateWidget())
 	dashboard.register_widget(Dock.TELEMETRY, SpeedometerWidget(1000))
 	dashboard.register_widget(Dock.TELEMETRY, ActionProbabilityWidget())

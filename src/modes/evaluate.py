@@ -96,6 +96,17 @@ def evaluate_model(model_name: str, state_name: str, weights_path: str | None = 
             current_info = current_info.copy()
             current_info["critic_value"] = critic_value
             current_info["action_probs"] = action_probs
+            base_env = env.envs[0].unwrapped if hasattr(env, "envs") else env.unwrapped
+            current_info["ram"] = base_env.get_ram()
+            # If the loaded model uses RamBEVObservationWrapper, show its exact CNN input
+            curr = env.envs[0] if hasattr(env, "envs") else env
+            while curr is not None:
+                bev_obj = curr.__dict__.get("bev")
+                if bev_obj is not None and bev_obj.last_grid is not None:
+                    current_info["bev_grid"] = bev_obj.last_grid
+                    current_info["bev_vel"] = bev_obj.last_vel
+                    break
+                curr = curr.__dict__.get("env")
 
             frames_to_render = current_info.get("skipped_frames", [current_frame])
             audio_to_play = current_info.get("skipped_audio", [])

@@ -102,6 +102,8 @@ def play_manual(num_players: int = 1):
 			obs, info = env.reset()
 
 		# 5. Push telemetry and render the UI (Replaces surfarray & blit)
+		info = dict(info)
+		info["ram"] = env.unwrapped.get_ram()
 		dashboard.update(obs, action, info, reward=0)
 
 		# 6. FPS Limiter (Replaces pygame.time.Clock.tick)
