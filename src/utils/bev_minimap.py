@@ -156,7 +156,7 @@ class TileMapBEV:
         grid[:, :, 3] = np.where(oob, 0, jump_m[wy_c, wx_c])
 
         # Channel 4: Waypoint route polyline (intensity ramps 120 -> 255 forward)
-        if self.waypoints.has_course(course):
+        if self.route_waypoints > 0 and self.waypoints.has_course(course):
             seg_idx, _, _ = self.waypoints.project(course, kx, ky, heading_rad)
             pts = []
             for ahead in range(self.route_waypoints + 1):

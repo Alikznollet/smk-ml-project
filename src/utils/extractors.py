@@ -68,6 +68,7 @@ class BEVCombinedExtractor(BaseFeaturesExtractor):
         map_noise_p: float = 0.02,
         cutout_p: float = 0.25,
         route_drop_p: float = 0.0,
+        first_stride: int = 2,
     ):
         ram_dim = int(observation_space["ram"].shape[0])
         super().__init__(observation_space, features_dim=cnn_out_dim + ram_dim)
@@ -79,7 +80,7 @@ class BEVCombinedExtractor(BaseFeaturesExtractor):
         c_in = int(map_shape[0])
 
         self.cnn = nn.Sequential(
-            nn.Conv2d(c_in, 24, kernel_size=3, stride=2, padding=1),
+            nn.Conv2d(c_in, 24, kernel_size=3, stride=int(first_stride), padding=1),
             nn.ReLU(),
             nn.Conv2d(24, 32, kernel_size=3, stride=2, padding=1),
             nn.ReLU(),

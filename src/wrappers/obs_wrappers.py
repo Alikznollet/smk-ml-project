@@ -843,7 +843,8 @@ class RamBEVObservationWrapper(gym.ObservationWrapper):
         "grid_size": [24, 32],
         "tile_step": [0.6, 0.75, 0.8, 1.0],
         "kart_row_frac": [0.75, 0.85, 0.90],
-        "route_waypoints": [3, 4, 5],
+        "route_waypoints": [0, 3, 4, 5],
+        "ram_lookahead": [0, 1, 2],
         "momentum_ticks": [12.0, 16.0, 24.0, 32.0],
         "jitter_tiles": [0.0, 0.25, 0.4],
         "jitter_deg": [0.0, 2.0, 3.0],
@@ -856,6 +857,7 @@ class RamBEVObservationWrapper(gym.ObservationWrapper):
         tile_step: float = 0.75,
         kart_row_frac: float = 0.90,
         route_waypoints: int = 4,
+        ram_lookahead: int = 0,
         momentum_ticks: float = 12.0,
         jitter_tiles: float = 0.4,
         jitter_deg: float = 3.0,
@@ -876,7 +878,7 @@ class RamBEVObservationWrapper(gym.ObservationWrapper):
         )
         self.extractor = make_ram_extractor_v2(
             rom_path,
-            n_lookahead=0,
+            n_lookahead=ram_lookahead,
             include_heading=False,
             include_curvature=False,
             include_rays=False,
