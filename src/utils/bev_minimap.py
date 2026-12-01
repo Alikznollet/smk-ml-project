@@ -33,7 +33,7 @@ class TileMapBEV:
         rom_path,
         grid_size: int = 32,
         tile_step: float = 0.6,
-        kart_row_frac: float = 0.75,
+        kart_row_frac: float = 0.90,
         route_waypoints: int = 4,
         momentum_ticks: float = 24.0,
         jitter_tiles: float = 0.0,
@@ -157,10 +157,10 @@ class TileMapBEV:
 
         # Channel 4: Waypoint route polyline (intensity ramps 120 -> 255 forward)
         if self.waypoints.has_course(course):
-            cp = int(info.get("current_checkpoint", 0))
+            seg_idx, _, _ = self.waypoints.project(course, kx, ky, heading_rad)
             pts = []
             for ahead in range(self.route_waypoints + 1):
-                wx_p, wy_p = self.waypoints.target(course, cp, ahead=ahead)
+                wx_p, wy_p = self.waypoints.target(course, seg_idx, ahead=ahead)
                 c, r = self.world_to_grid(wx_p, wy_p, sample_kx, sample_ky, sample_h)
                 pts.append((int(round(c)), int(round(r))))
             route_ch = np.zeros((self.grid_size, self.grid_size), dtype=np.uint8)

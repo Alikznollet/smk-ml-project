@@ -210,27 +210,16 @@ class ProgressShapingRewardWrapper(gym.RewardWrapper):
 
     # --------------------------------------------------------------- progress
     def _progress(self, info):
-        """Continuous progress in laps, or None if info is unusable."""
-        n = max(info.get("totalCheckpoints", 1), 1)
-        # Lap may start at 128 or 0; we only ever use differences, so the offset cancels.
-        base = info.get("lap", 0) * n + info.get("current_checkpoint", 0)
-
-        frac = 0.0
         course = info.get("course")
         if course is not None and self.waypoints.has_course(course):
-            cp = info.get("current_checkpoint", 0)
-            # ASSUMPTION: ahead=0 is the waypoint of the current checkpoint and ahead=1 the next one.
-            # Verify once: `frac` should sweep ~0 -> ~1 between two checkpoint increments.
-            ax, ay = self.waypoints.target(course, cp, ahead=0)
-            bx, by = self.waypoints.target(course, cp, ahead=1)
-            kx = info.get("kart1_X", 0.0) / 4.0   # /4: sub-pixel storage
+            kx = info.get("kart1_X", 0.0) / 4.0
             ky = info.get("kart1_Y", 0.0) / 4.0
-            sx, sy = bx - ax, by - ay
-            seg_len2 = sx * sx + sy * sy
-            if seg_len2 > 1e-6:
-                frac = float(np.clip(((kx - ax) * sx + (ky - ay) * sy) / seg_len2, 0.0, 1.0))
-
-        return (base + frac) / n, n
+            h_rad = self.waypoints.heading_to_angle(info.get("kart1_direction", 0.0))
+            _, _, arc_prog = self.waypoints.project(course, kx, ky, h_rad)
+            return arc_prog, 1
+        n = max(info.get("totalCheckpoints", 1), 1)
+        base = info.get("lap", 0) * n + info.get("current_checkpoint", 0)
+        return base / n, n
 
     # ------------------------------------------------------------------ gym
     def reset(self, **kwargs):
@@ -260,8 +249,8 @@ class ProgressShapingRewardWrapper(gym.RewardWrapper):
             return obs, 0.0, terminated, truncated, info
 
         # --- Progress (potential-based, symmetric; halve positive progress off-road) ---
-        delta = progress - self.prev_progress
-        if abs(delta) * n > 3:
+        delta = (progress - self.prev_progress + 0.5) % 1.0 - 0.5
+        if abs(delta) > 0.15:  # ignore Lakitu respawn / teleport jumps
             delta = 0.0
         if self._finish_lap is not None and self.cum_progress >= self._finish_lap + 0.1 and delta > 0:
             reward = 0.0

@@ -510,7 +510,8 @@ class RamFeatureExtractorV2(RamFeatureExtractor):
         features += [is_road, is_offroad, is_wall, is_hazard]
 
         heading = info["kart1_direction"]
-        course, cp = info["course"], info["current_checkpoint"]
+        course = info["course"]
+        seg_idx = self.waypoints.project(course, kx, ky, self.waypoints.heading_to_angle(heading))[0] if valid else 0
         kx, ky = info["kart1_X"] / 4.0, info["kart1_Y"] / 4.0
 
         if self.include_velocity:
@@ -549,14 +550,14 @@ class RamFeatureExtractorV2(RamFeatureExtractor):
         for i in range(self.n_lookahead):
             if valid:
                 ahead = i + 1  # strictly forward waypoints (1, 2, 3, ...)
-                tx, ty = self.waypoints.target(course, cp, ahead=ahead)
+                tx, ty = self.waypoints.target(course, seg_idx, ahead=ahead)
                 rel = self.waypoints.relative_angle(kx, ky, heading, tx, ty)
                 dist = self._norm_dist(math.hypot(tx - kx, ty - ky))
                 features += [math.sin(rel), math.cos(rel), dist]
 
                 if self.include_curvature:
-                    px, py = self.waypoints.target(course, cp, ahead=ahead - 1)
-                    nx, ny = self.waypoints.target(course, cp, ahead=ahead + 1)
+                    px, py = self.waypoints.target(course, seg_idx, ahead=ahead - 1)
+                    nx, ny = self.waypoints.target(course, seg_idx, ahead=ahead + 1)
                     a1 = math.atan2(ty - py, tx - px)
                     a2 = math.atan2(ny - ty, nx - tx)
                     turn = (a2 - a1 + math.pi) % (2.0 * math.pi) - math.pi

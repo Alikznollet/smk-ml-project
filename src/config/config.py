@@ -313,6 +313,15 @@ HYPERPARAM_PRESETS = {
             net_arch=[256, 256],
         ),
     ),
+    "RAM + BEV": dict(
+        learning_rate=3e-4, learning_rate_end=5e-5, target_rollout=4096, batch_size=256,
+        n_epochs=6, ent_coef=0.015, target_kl=0.04, gamma=0.99,
+        policy_kwargs=dict(
+            features_extractor_class="src.utils.extractors.BEVCombinedExtractor",
+            features_extractor_kwargs=dict(cnn_out_dim=48, dropout=0.15, map_noise_p=0.02, cutout_p=0.25),
+            net_arch=[256, 256],
+        ),
+    ),
 }
 
 
@@ -818,6 +827,12 @@ class ExperimentConfig:
             env = SkipFrame(env, skip=self.n_frameskip, record_frames=render_mode is not None)
 
         if augment:
+            curr = env
+            while curr is not None:
+                if "apply_jitter" in curr.__dict__:
+                    curr.apply_jitter = True
+                    break
+                curr = curr.__dict__.get("env")
             env = RandomMirrorWrapper(env, p=0.5)
 
         return env

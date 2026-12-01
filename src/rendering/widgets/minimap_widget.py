@@ -24,8 +24,9 @@ def draw_default_kart_and_vectors(canvas: np.ndarray, ctx: dict) -> None:
         kx = float(info.get("kart1_X", 0.0)) / 4.0
         ky = float(info.get("kart1_Y", 0.0)) / 4.0
         h_rad = bev.waypoints.heading_to_angle(float(info.get("kart1_direction", 0.0)))
+        seg_idx, _, _ = bev.waypoints.project(int(course), kx, ky, h_rad)
         for ahead in range(1, bev.route_waypoints + 1):
-            wx, wy = bev.waypoints.target(int(course), cp, ahead=ahead)
+            wx, wy = bev.waypoints.target(int(course), seg_idx, ahead=ahead)
             c, r = bev.world_to_grid(wx, wy, kx, ky, h_rad)
             px, py = int(round((c + 0.5) * scale)), int(round((r + 0.5) * scale))
             if 0 <= px < ctx["out_size"] and 0 <= py < ctx["out_size"]:
