@@ -12,7 +12,7 @@ import src.config.config as cfg
 
 from src.utils.rom_tables import load_ai_targets
 from src.utils.track_geometry import TrackWaypoints
-from src.utils.bev_minimap import TileMapBEV
+from src.utils.bev_minimap import DualScaleTileMapBEV, TileMapBEV
 
 class RamFeatureExtractor:
     """RAM variables + ROM waypoints -> one float32 feature vector in [-1, 1].
@@ -944,3 +944,92 @@ class RamBEVObservationWrapper(gym.ObservationWrapper):
         ram_vec = self.extractor(info, ram=None)
         grid = self.bev.sample(info, ram, apply_jitter=self.apply_jitter)
         return {"map": grid, "ram": ram_vec}
+
+class RamUltimateBEVObservationWrapper(gym.ObservationWrapper):
+    """Dual-scale BEV (32x32 Near + 32x32 Far) + tangent compass + 4 sub-tile edge rays + gap sensor"""
+
+    CHOICES = {
+        "grid_size": [24, 32],
+        "near_tile_step": [0.6, 0.75],
+        "far_tile_step": [1.4, 1.6, 1.8],
+        "momentum_ticks": [12.0, 16.0],
+        "jitter_tiles": [0.0, 0.20, 0.25],
+        "jitter_deg": [0.0, 1.5, 2.0],
+    }
+
+    def __init__(
+        self,
+        env,
+        grid_size: int = 32,
+        near_tile_step: float = 0.6,
+        far_tile_step: float = 1.6,
+        momentum_ticks: float = 12.0,
+        jitter_tiles: float = 0.25,
+        jitter_deg: float = 2.0,
+    ):
+        super().__init__(env)
+        rom_path = cfg.BASE_DIR.parent / "data/SuperMarioKart-Snes/rom.sfc"
+        self.apply_jitter = False
+
+        self.bev = DualScaleTileMapBEV(
+            rom_path=rom_path,
+            grid_size=grid_size,
+            near_tile_step=near_tile_step,
+            far_tile_step=far_tile_step,
+            momentum_ticks=momentum_ticks,
+            jitter_tiles=jitter_tiles,
+            jitter_deg=jitter_deg,
+        )
+        # Base 15-dim kart physics + gap sensor (no raw ROM waypoint lookahead)
+        self.extractor = make_ram_extractor_v2(
+            rom_path,
+            n_lookahead=0,
+            include_heading=False,
+            include_curvature=False,
+            include_rays=False,
+            include_velocity=True,
+            include_gap_sensor=True,
+        )
+        # Hidden raycaster for ProgressShapingRewardWrapper (gap/offroad-cut/hazard-prox)
+        self.extractor.raycaster = TileMapRaycaster(
+            n_rays=11, fov_deg=180.0, max_tiles=32, ray_layout="forward_clustered"
+        )
+
+        base_dim = self.extractor.size  # 15
+        ram_dim = base_dim + 8          # +4 tangent compass + 4 edge clearances = 23
+        # Explicit mirror plan for RandomMirrorWrapper:
+        # negate v_lat(9), yaw_rate(10), sin_t0(15), sin_t1(17); reverse [L90, FL30, FR30, R90] (19..23)
+        self._ram_mirror_plan = (
+            np.array([9, 10, base_dim, base_dim + 2], dtype=np.int64),
+            [(base_dim + 4, base_dim + 8)],
+        )
+
+        self.observation_space = spaces.Dict({
+            "map_near": self.bev.near_space,
+            "map_far": self.bev.far_space,
+            "ram": spaces.Box(low=-1.0, high=1.0, shape=(ram_dim,), dtype=np.float32),
+        })
+
+    def reset(self, **kwargs):
+        self.bev.reset()
+        self.extractor.reset()
+        return super().reset(**kwargs)
+
+    def observation(self, obs):
+        base = self.env.unwrapped
+        info = base.data.lookup_all()
+        ram = base.get_ram()
+
+        kx, ky = info["kart1_X"] / 4.0, info["kart1_Y"] / 4.0
+        h_rad = self.extractor.waypoints.heading_to_angle(info["kart1_direction"])
+        airborne_now = info.get("kart_status", 0) == 2
+
+        self.extractor.raycaster.cast(info["course"], ram, kx, ky, h_rad, airborne_now=airborne_now)
+
+        base_ram = self.extractor(info, ram=None)
+        near_grid, far_grid, extra_ram = self.bev.sample_dual(info, ram, apply_jitter=self.apply_jitter)
+        return {
+            "map_near": near_grid,
+            "map_far": far_grid,
+            "ram": np.concatenate([base_ram, extra_ram]),
+        }

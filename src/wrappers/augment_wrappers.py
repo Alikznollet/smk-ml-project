@@ -56,10 +56,11 @@ class RandomMirrorWrapper(gym.Wrapper):
         curr = env
         extractor = None
         while curr is not None:
+            if "_ram_mirror_plan" in curr.__dict__:
+                return curr.__dict__["_ram_mirror_plan"]
             ext = curr.__dict__.get("extractor")
-            if ext is not None:
+            if ext is not None and extractor is None:
                 extractor = ext
-                break
             curr = curr.__dict__.get("env")
 
         if extractor is None or not hasattr(extractor, "include_curvature"):
@@ -113,9 +114,9 @@ class RandomMirrorWrapper(gym.Wrapper):
             return obs
         if isinstance(obs, dict):
             mirrored = dict(obs)
-            if "map" in mirrored:
-                # Shape is (H, W, C) before VecTransposeImage; flip horizontally along W
-                mirrored["map"] = mirrored["map"][:, ::-1, :].copy()
+            for k, v in mirrored.items():
+                if isinstance(v, np.ndarray) and v.ndim == 3:
+                    mirrored[k] = v[:, ::-1, :].copy()
             if "ram" in mirrored:
                 mirrored["ram"] = self._mirror_ram(mirrored["ram"])
             return mirrored

@@ -333,6 +333,18 @@ HYPERPARAM_PRESETS = {
             net_arch=[256, 256],
         ),
     ),
+    "RAM + Dual-Scale BEV (Ultimate)": dict(
+        learning_rate=3e-4, learning_rate_end=5e-5, target_rollout=4096, batch_size=256,
+        n_epochs=6, ent_coef=0.015, target_kl=0.04, gamma=0.99,
+        policy_kwargs=dict(
+            features_extractor_class="src.utils.extractors.DualScaleBEVExtractor",
+            features_extractor_kwargs=dict(
+                near_out_dim=48, far_out_dim=32, dropout=0.15,
+                map_noise_p=0.015, cutout_p=0.20, use_coord_conv=True,
+            ),
+            net_arch=[256, 256],
+        ),
+    ),
 }
 
 
