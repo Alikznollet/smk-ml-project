@@ -294,15 +294,22 @@ class TileMapRaycaster:
         self._is_jump_map: np.ndarray | None = None
         self._warned_ram_size = False
         self._airborne_ticks = 0
-        self.max_gap_tiles = 2.5
+        self.max_gap_tiles = 4.0
         self._max_gap_steps = max(1, int(round(self.max_gap_tiles / self.step_tiles)))
+        self._gap_ray_indices = np.where(np.abs(self._ray_angles) <= math.radians(22.0))[0]
+        if self._gap_ray_indices.size == 0:
+            self._gap_ray_indices = np.array([self.n_rays // 2], dtype=np.int64)
         self.last_gap_ahead: float = 0.0
         self.last_gap_dist: float = 1.0
+        self.last_offroad_cut_ahead: float = 0.0
+        self.last_offroad_cut_dist: float = 1.0
 
     def reset(self) -> None:
         self._airborne_ticks = 0
         self.last_gap_ahead = 0.0
         self.last_gap_dist = 1.0
+        self.last_offroad_cut_ahead = 0.0
+        self.last_offroad_cut_dist = 1.0
 
     def _update_cache(self, course: int, ram: np.ndarray) -> bool:
         if self._cached_course == course and self._is_road_map is not None:
@@ -395,23 +402,47 @@ class TileMapRaycaster:
         self.last_danger_dists = danger_dist.astype(np.float32)
         self.last_hazard_dists = hazard_dist.astype(np.float32)
 
-        # Generalist jumpable-gap detector along the center ray (hazard <= 4 tiles wide -> road).
-        mid = self.n_rays // 2
-        h_idx = int(hazard_idx[mid])
-        w_idx = int(solid_wall_idx[mid])
+        # Generalist jumpable-gap detector across the forward ±22° fan (<= max_gap_tiles -> road).
         gap_ahead = 0.0
         gap_dist = 1.0
-        if h_idx < n_steps and h_idx < w_idx:
-            scan_end = min(h_idx + self._max_gap_steps + 1, n_steps)
-            for s in range(h_idx + 1, scan_end):
-                if oob[mid, s] or is_solid_wall[mid, s]:
-                    break
-                if self._is_road_map[ys_c[mid, s], xs_c[mid, s]]:
-                    gap_ahead = 1.0
-                    gap_dist = float((h_idx * self.step_tiles) / self.max_tiles)
-                    break
+        cut_ahead = 0.0
+        cut_dist = 1.0
+
+        for r in self._gap_ray_indices:
+            h_idx = int(hazard_idx[r])
+            w_idx = int(solid_wall_idx[r])
+            nr_idx = int(non_road_idx[r])
+
+            # 1. Fatal hazard gap (water/void/lava -> road)
+            if h_idx < n_steps and h_idx < w_idx:
+                scan_end = min(h_idx + self._max_gap_steps + 1, n_steps)
+                for s in range(h_idx + 1, scan_end):
+                    if oob[r, s] or is_solid_wall[r, s]:
+                        break
+                    if self._is_road_map[ys_c[r, s], xs_c[r, s]]:
+                        d = float((h_idx * self.step_tiles) / self.max_tiles)
+                        if gap_ahead == 0.0 or d < gap_dist:
+                            gap_ahead = 1.0
+                            gap_dist = d
+                        break
+
+            # 2. Off-road corner-cut strip (grass/dirt/sand -> road, no wall/hazard in between)
+            if nr_idx < n_steps and nr_idx < w_idx and nr_idx < h_idx:
+                scan_end = min(nr_idx + self._max_gap_steps + 1, n_steps)
+                for s in range(nr_idx + 1, scan_end):
+                    if oob[r, s] or is_solid_wall[r, s] or is_hazard[r, s]:
+                        break
+                    if self._is_road_map[ys_c[r, s], xs_c[r, s]]:
+                        d = float((nr_idx * self.step_tiles) / self.max_tiles)
+                        if cut_ahead == 0.0 or d < cut_dist:
+                            cut_ahead = 1.0
+                            cut_dist = d
+                        break
+
         self.last_gap_ahead = gap_ahead
         self.last_gap_dist = gap_dist
+        self.last_offroad_cut_ahead = cut_ahead
+        self.last_offroad_cut_dist = cut_dist
 
         if not self.split_hazards:
             return np.concatenate([non_road_dist, danger_dist]).astype(np.float32)
@@ -840,7 +871,7 @@ class RamBEVObservationWrapper(gym.ObservationWrapper):
     """High-res 6-channel BEV Minimap (with route + momentum) + compact kart physics RAM (no 1D rays)"""
 
     CHOICES = {
-        "grid_size": [24, 32],
+        "grid_size": [24, 32, 48],
         "tile_step": [0.6, 0.75, 0.8, 1.0],
         "kart_row_frac": [0.75, 0.85, 0.90],
         "route_waypoints": [0, 3, 4, 5],

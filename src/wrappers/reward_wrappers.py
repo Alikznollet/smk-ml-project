@@ -129,6 +129,12 @@ class ProgressShapingRewardWrapper(gym.RewardWrapper):
             "0.0 (Off)": 0.0,
             "0.5 (Standard)": 0.5,
             "1.0 (Strong)": 1.0,
+            "2.0 (Very Strong)": 2.0,
+        },
+        "offroad_hop_bonus": {
+            "0.0 (Off)": 0.0,
+            "0.15 (Light - Recommended)": 0.15,
+            "0.25 (Strong)": 0.25,
         },
     }
 
@@ -153,6 +159,7 @@ class ProgressShapingRewardWrapper(gym.RewardWrapper):
         low_speed_penalty: float = 0.02,
         hop_penalty: float = 0.005,
         gap_clear_bonus: float = 0.5,
+        offroad_hop_bonus: float = 0.0,
         progress_epsilon: float = 1e-4,      # min new best progress (laps) to reset the stuck timer
     ):
         super().__init__(env)
@@ -174,6 +181,7 @@ class ProgressShapingRewardWrapper(gym.RewardWrapper):
         self.low_speed_penalty = low_speed_penalty
         self.hop_penalty = hop_penalty
         self.gap_clear_bonus = gap_clear_bonus
+        self.offroad_hop_bonus = offroad_hop_bonus
         self.progress_epsilon = progress_epsilon
 
         targets = load_ai_targets(cfg.BASE_DIR.parent / "data/SuperMarioKart-Snes/rom.sfc")
@@ -208,8 +216,11 @@ class ProgressShapingRewardWrapper(gym.RewardWrapper):
         self.ticks_since_progress = 0
         self.ticks_low_speed = 0
         self.race_started = False
+        self._took_off_from_road = False
         self._cleared_hazard_in_air = False
+        self._cleared_offroad_in_air = False
         self._last_gap_bonus_progress = -1.0
+        self._last_offroad_hop_progress = -1.0
 
     # --------------------------------------------------------------- progress
     def _progress(self, info):
@@ -241,8 +252,14 @@ class ProgressShapingRewardWrapper(gym.RewardWrapper):
         gap_close = (
             self._raycaster is not None
             and getattr(self._raycaster, "last_gap_ahead", 0.0) > 0.5
-            and getattr(self._raycaster, "last_gap_dist", 1.0) * self._raycaster.max_tiles <= 3.5
+            and getattr(self._raycaster, "last_gap_dist", 1.0) * self._raycaster.max_tiles <= 4.0
         )
+        offroad_cut_close = (
+            self._raycaster is not None
+            and getattr(self._raycaster, "last_offroad_cut_ahead", 0.0) > 0.5
+            and getattr(self._raycaster, "last_offroad_cut_dist", 1.0) * self._raycaster.max_tiles <= 4.0
+        )
+        hop_useful = gap_close or offroad_cut_close
 
         # First frame: lock in the starting offset, no free reward.
         if self.prev_progress is None:
@@ -257,7 +274,7 @@ class ProgressShapingRewardWrapper(gym.RewardWrapper):
             delta = 0.0
         if self._finish_lap is not None and self.cum_progress >= self._finish_lap + 0.1 and delta > 0:
             reward = 0.0
-        elif delta > 0 and surface not in ROAD_SURFACES:
+        elif delta > 0 and surface not in ROAD_SURFACES and not airborne:
             reward = self.progress_reward * delta * self.offroad_progress_scale
         else:
             reward = self.progress_reward * delta
@@ -291,12 +308,12 @@ class ProgressShapingRewardWrapper(gym.RewardWrapper):
         # --- Small constant time cost ---
         reward -= self.tick_penalty
 
-        # --- Anti bunny-hop tax (free when lining up or hopping a jumpable gap) ---
+        # --- Anti bunny-hop tax (free when lining up a gap or off-road corner cut) ---
         if (
             self.hop_penalty > 0
             and self._hop_actions
             and int(action) in self._hop_actions
-            and not gap_close
+            and not hop_useful
         ):
             reward -= self.hop_penalty
 
@@ -308,23 +325,43 @@ class ProgressShapingRewardWrapper(gym.RewardWrapper):
             or (surface in HAZARD_SURFACES and not airborne)
         ):
             reward -= self.wall_penalty
-        elif surface not in ROAD_SURFACES:
+        elif surface not in ROAD_SURFACES and not airborne:
             reward -= self.offroad_penalty
 
-        # --- One-time reward for cleanly jumping a hazard gap back onto road ---
-        if self.gap_clear_bonus > 0:
-            if airborne and surface in HAZARD_SURFACES:
-                self._cleared_hazard_in_air = True
-            elif not airborne:
+        # --- One-time reward for cleanly hopping a hazard gap or off-road apex back onto road ---
+        if self.gap_clear_bonus > 0 or self.offroad_hop_bonus > 0:
+            if airborne:
+                if surface in HAZARD_SURFACES:
+                    self._cleared_hazard_in_air = True
+                elif (
+                    surface not in ROAD_SURFACES
+                    and surface not in WALL_SURFACES
+                    and surface not in SPINOUT_SURFACES
+                ):
+                    self._cleared_offroad_in_air = True
+            else:
+                landed_clean = surface in ROAD_SURFACES and status == 0
                 if (
-                    self._cleared_hazard_in_air
-                    and surface in ROAD_SURFACES
-                    and status == 0
+                    self.gap_clear_bonus > 0
+                    and self._cleared_hazard_in_air
+                    and landed_clean
                     and self.cum_progress > self._last_gap_bonus_progress + 0.02
                 ):
                     reward += self.gap_clear_bonus
                     self._last_gap_bonus_progress = self.cum_progress
+                elif (
+                    self.offroad_hop_bonus > 0
+                    and self._took_off_from_road
+                    and self._cleared_offroad_in_air
+                    and landed_clean
+                    and self.cum_progress > self._last_offroad_hop_progress + 0.03
+                ):
+                    reward += self.offroad_hop_bonus
+                    self._last_offroad_hop_progress = self.cum_progress
+
                 self._cleared_hazard_in_air = False
+                self._cleared_offroad_in_air = False
+                self._took_off_from_road = landed_clean
 
         # --- Cliff / wall / deep-water proximity bumper (pause at jumpable gap lip) ---
         if (

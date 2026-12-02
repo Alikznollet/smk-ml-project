@@ -73,6 +73,9 @@ class TileMapBEV:
         self._prev_pos: tuple[float, float] | None = None
         self.last_vel: tuple[float, float] = (0.0, 0.0)
         self.last_grid: np.ndarray | None = None
+        self._prog_map: np.ndarray | None = None
+        self._spine_dist_map: np.ndarray | None = None
+        self._spine_geom: dict | None = None
 
     def reset(self) -> None:
         self._prev_pos = None
@@ -97,6 +100,12 @@ class TileMapBEV:
             self._hazard_mask[phys_map],
             self._jump_mask[phys_map],
         )
+        if self.route_waypoints > 0 and self.waypoints.has_course(course):
+            self._prog_map, self._spine_dist_map, self._spine_geom = self._build_road_progress_field(
+                self.waypoints._points[course], self._terrain_maps[0]
+            )
+        else:
+            self._prog_map = self._spine_dist_map = self._spine_geom = None
         self._cached_course = course
         return True
 
@@ -155,23 +164,27 @@ class TileMapBEV:
         grid[:, :, 2] = np.where(oob, 0, haz_m[wy_c, wx_c])
         grid[:, :, 3] = np.where(oob, 0, jump_m[wy_c, wx_c])
 
-        # Channel 4: Waypoint route polyline (intensity ramps 120 -> 255 forward)
-        if self.route_waypoints > 0 and self.waypoints.has_course(course):
-            seg_idx, _, _ = self.waypoints.project(course, kx, ky, heading_rad)
-            pts = []
-            for ahead in range(self.route_waypoints + 1):
-                wx_p, wy_p = self.waypoints.target(course, seg_idx, ahead=ahead)
-                c, r = self.world_to_grid(wx_p, wy_p, sample_kx, sample_ky, sample_h)
-                pts.append((int(round(c)), int(round(r))))
-            route_ch = np.zeros((self.grid_size, self.grid_size), dtype=np.uint8)
-            n_segs = max(1, len(pts) - 1)
-            for i in range(n_segs):
-                intensity = int(120 + (135 * (i + 1)) / n_segs)
-                cv2.line(route_ch, pts[i], pts[i + 1], intensity, thickness=3, lineType=cv2.LINE_AA)
+        # Channel 4: Road-only forward progress gradient (handles parallel lanes & forks cleanly)
+        if self.route_waypoints > 0 and self._prog_map is not None and self._spine_geom is not None:
+            g = self._spine_geom
+            k = np.array([kx, ky], dtype=np.float32)
+            t = np.clip(np.sum((k - g["a"]) * g["seg"], axis=1) / g["seg_len2"], 0.0, 1.0)
+            dist = np.linalg.norm(k - (g["a"] + t[:, None] * g["seg"]), axis=1)
+            h_vec = np.array([math.cos(heading_rad), math.sin(heading_rad)], dtype=np.float32)
+            idx = int(np.argmin(dist + 12.0 * (1.0 - g["seg_dir"] @ h_vec)))
+            kart_prog = float((g["cum_len"][idx] + t[idx] * g["seg_len"][idx]) / g["total_len"])
 
-            route_ch = cv2.GaussianBlur(route_ch, (5, 5), 0)
-            route_ch[grid[:, :, 2] > 127] = 0
-            grid[:, :, 4] = route_ch
+            prog_grid = self._prog_map[wy_c, wx_c]
+            dist_grid = self._spine_dist_map[wy_c, wx_c]
+            delta = (prog_grid - kart_prog + 0.5) % 1.0 - 0.5
+
+            # Scale brightness over ~22 tiles of forward track length (consistent across all tracks)
+            lookahead_laps = (22.0 * 8.0) / g["total_len"]
+            fwd = np.clip(delta / lookahead_laps, 0.0, 1.0)
+            # Keep parallel lanes bright (<=10 tiles from spine), fade unrelated distant road
+            corridor = np.exp(-np.maximum(0.0, dist_grid - 10.0) / 8.0)
+            valid = (~oob) & (grid[:, :, 0] > 127) & (grid[:, :, 1] < 127) & (grid[:, :, 2] < 127) & (delta > 0.0)
+            grid[:, :, 4] = np.where(valid, np.rint(fwd * corridor * 255.0), 0).astype(np.uint8)
 
         # Channel 5: Projected momentum line (~0.4s ahead)
         mom_ch = np.zeros((self.grid_size, self.grid_size), dtype=np.uint8)
@@ -229,3 +242,39 @@ class TileMapBEV:
                 draw_fn(canvas, ctx)
 
         return canvas
+
+    def _build_road_progress_field(
+        self, raw_px: tuple[tuple[float, float], ...], road_m: np.ndarray, smooth_passes: int = 4
+    ) -> tuple[np.ndarray, np.ndarray, dict]:
+        """Precompute per-tile lap progress [0, 1) and distance-to-spine (tiles) for all road pixels."""
+        spine = np.asarray(raw_px, dtype=np.float32)
+        for _ in range(smooth_passes):
+            spine = 0.25 * np.roll(spine, 1, axis=0) + 0.5 * spine + 0.25 * np.roll(spine, -1, axis=0)
+
+        b = np.roll(spine, -1, axis=0)
+        seg = b - spine
+        seg_len2 = np.maximum(np.sum(seg * seg, axis=1), 1e-6)
+        seg_len = np.sqrt(seg_len2)
+        cum_len = np.concatenate([[0.0], np.cumsum(seg_len[:-1])])
+        total_len = max(float(np.sum(seg_len)), 1e-6)
+        geom = {
+            "a": spine, "seg": seg, "seg_len2": seg_len2, "seg_len": seg_len,
+            "seg_dir": seg / seg_len[:, None], "cum_len": cum_len, "total_len": total_len,
+        }
+
+        prog_map = np.full(road_m.shape, -1.0, dtype=np.float32)
+        dist_map = np.full(road_m.shape, 999.0, dtype=np.float32)
+
+        ys, xs = np.nonzero(road_m > 0)
+        if ys.size > 0:
+            pts = np.column_stack([(xs + 0.5) * 8.0, (ys + 0.5) * 8.0]).astype(np.float32)  # (M, 2)
+            diff = pts[:, None, :] - spine[None, :, :]                                      # (M, N, 2)
+            t = np.clip(np.sum(diff * seg[None, :, :], axis=2) / seg_len2[None, :], 0.0, 1.0)
+            closest = spine[None, :, :] + t[:, :, None] * seg[None, :, :]
+            dist = np.linalg.norm(pts[:, None, :] - closest, axis=2)                        # (M, N)
+            idx = np.argmin(dist, axis=1)
+            rows = np.arange(ys.size)
+            prog_map[ys, xs] = (cum_len[idx] + t[rows, idx] * seg_len[idx]) / total_len
+            dist_map[ys, xs] = dist[rows, idx] / 8.0                                        # in tiles
+
+        return prog_map, dist_map, geom
