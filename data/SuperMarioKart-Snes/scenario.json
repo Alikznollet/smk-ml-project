@@ -1,0 +1,8 @@
+{
+  "reward":{
+    "script": "lua:getRewardTrain"
+  },
+  "scripts": [
+    "script.lua"
+  ]
+}

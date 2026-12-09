@@ -1,3 +1,6 @@
+# Roms
+rom.sfc
+
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[codz]
@@ -216,3 +219,18 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# tensorboard_logs
+tensorboard_logs/*
+
+# Models (because too large)
+models/*
+
+# Videos
+videos/*
+
+# Demonstrations
+demonstrations/*
+
+# Ignore start bank states.
+*@cp*
